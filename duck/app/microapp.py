@@ -5,6 +5,7 @@ Notes:
 - `Mini applications` run independently on their own individual ports.
 - An example of a mini app is Duck's internal `HttpsRedirectApp` which is used to redirect HTTP traffic to a more secure HTTPS server.
 """
+import re
 import time
 import threading
 
@@ -261,11 +262,20 @@ class HttpsRedirectMicroApp(MicroApp):
     """
     Micro application class capable of redirecting HTTP traffic to HTTPS.
     """
+
+    EXCLUDED_PATHS: list[re.Pattern] = [re.compile(r"/.well-known/acme-challenge/")]
     
     def view(self, request: HttpRequest, request_processor: RequestProcessor) -> HttpResponse:
         """
-        Returns an HTTP redirect response.
+        Returns an HTTP redirect response (only for non-excluded paths).
         """
+        for pattern in self.EXCLUDED_PATHS:
+            if pattern.fullmatch(request.path):
+                # This is an acme verification challenge path
+                response = request_processor.get_response(request)
+                response.payload_obj.http_version = "HTTP/1.1" # type: ignore http may be set to HTTP/2
+                return response
+        
         # Create destination URL
         dest_url_obj = URL(self.absolute_uri)
         

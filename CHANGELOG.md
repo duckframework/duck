@@ -11,6 +11,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- Module `duck.utils.ipc` now support pipe usage for inter-process communication. It provides a simple interface for creating, reading from, and writing to named pipes (FIFOs) in a cross-platform manner.
+- You can now run automations in a separate process by setting `RUN_AUTOMATIONS_IN_NEW_PROCESS` to `True` in your settings. This allows for better isolation and resource management of automation tasks.
 - First step towards Duck's own ORM which will  use sqlalchemy under the hood.
 - `duck collectstatic` now asynchronous and you can disable this by running `duck collectstatic --no-async`
 - Added `duck.utils.memory` module for memory tracking, inspection and profiling utility for Python applications.
@@ -19,7 +21,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Changed
 
-- `PersistentFileUpload` now saves automatically to mediafiles storage backend when `save()` is called and it even supports progress reporting when `onprogress` argument is provided.
+- Moved the starting of background task managers to new module `duck.app.background` and removed `App.start_background_workers` as it is refactored to `duck.app.background.start_task_managers`.
+- `AutomationsDispatcher` nolonger accept `appliaction` argument, it's redundant and won't be able to be resolved nicely if automations are run in a new process.
+- `PersistentFileUpload` now saves automatically to mediafiles storage backend when `save()` or `async_save` is called and it even supports progress reporting when `onprogress` argument is provided.
 - Command `duck collectstatic` now collect staticfiles directly to configured storage backend.
 - Added `LocalStorage`, `S3Storage`, `CloudflareR2Storage` as storage backends at `duck.contrib.storage.backends`. All these have ability to report progress when saving data e.g, `0, ..., 40%, ..., 100%`.
 - `Blueprints` now support absolute/external static and template directories.

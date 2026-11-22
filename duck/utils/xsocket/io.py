@@ -54,7 +54,7 @@ class SocketIO:
 
     @classmethod
     @check_socket
-    def connect(cls, sock: xsocket, target: Tuple[str, int], timeout: float = None):
+    def connect(cls, sock: xsocket, target: Tuple[str, int], timeout: Optional[float] = None):
         """
         Connect to a target.
         """

@@ -2,18 +2,33 @@
 Base application primitives shared by Duck application classes.
 """
 
-from typing import Optional, Dict, Callable
+from dataclasses import dataclass
+from typing import (
+    Optional,
+    Dict,
+    Callable,
+    Tuple,
+    Any,
+)
 
 from duck.exceptions.all import ApplicationError
 from duck.utils.net import is_ipv4, is_ipv6
 from duck.utils.path import url_normalize
 from duck.utils.urlcrack import URL
+from duck.logging import logger
+from duck.utils.cloning import Clonable
 
 
 APPS_REGISTRY: Dict[str, "BaseApp"] = {}
 
 
-class BaseApp:
+@dataclass(frozen=True)
+class AppConfig:
+    init_args: Tuple
+    init_kwargs: Dict[str, Any]
+
+
+class BaseApp(Clonable):
     """
     Provides shared configuration and URL helpers for Duck app classes.
 
@@ -37,6 +52,7 @@ class BaseApp:
         workers: Optional[int] = None,
         force_worker_processes: bool = False,
         events: Optional[Dict[str, Optional[Callable]]] = None,
+        must_register_ports: bool = True,
     ) -> None:
         """
         Initializes shared app configuration.
@@ -77,6 +93,9 @@ class BaseApp:
 
             events:
                 Events to handle e.g. {"on_start": some_callable}. Defaults to None.
+            
+            must_register_ports:
+                Whether to register the app's port as occupied. Defaults to True.
         
         Raises:
             ApplicationError: If the provided bind address is invalid.
@@ -90,6 +109,7 @@ class BaseApp:
         self.enable_https = enable_https
         self.workers = workers
         self.force_worker_processes = force_worker_processes
+        self.must_register_ports = must_register_ports
         
         # Store network configuration
         self.addr = addr
@@ -111,10 +131,26 @@ class BaseApp:
             self.run_checks()
             
         # Register ports when requested
-        self.register_ports()
+        if self.must_register_ports:
+            self.register_ports()
        
         # Add app to created apps.
         BaseApp.register_app(self.name, self)
+
+        # Initialize the base class for cloning
+        super().__init__(
+            name=name,
+            addr=addr,
+            port=port,
+            uses_ipv6=uses_ipv6,
+            enable_https=enable_https,
+            workers=workers,
+            force_worker_processes=force_worker_processes,
+            domain=domain,
+            server_url=server_url,
+            no_checks=no_checks,
+            events=events,
+        )
 
     @property
     def running(self) -> bool:
@@ -182,6 +218,59 @@ class BaseApp:
         
         # Register app in registry
         APPS_REGISTRY[name] = app
+
+    @staticmethod
+    def start_critical_task_managers_conditional(config_obj, in_worker: bool = False, recreate: bool = False):
+        """
+        Starts critical task managers for the application e.g. request handling threadpool/eventloop managers or background eventloop manager.
+
+        Args:
+            config_obj: The object which stores attributes as the config.
+            in_worker: Whether the task managers are being started in a worker process.
+            recreate: Whether to recreate the task managers if they already exist.
+        """
+        ""
+        from duck.settings import SETTINGS
+        from duck.app.background import start_task_managers
+
+        if getattr(config_obj, "workers", None) and not in_worker:
+            # Workers handle their own request loops
+            raise ApplicationError(
+                "Cannot start critical task managers when workers are enabled - workers are responsible for calling this. "
+                "Pass `in_worker=True` if your're calling this in a worker process or thread."
+            )
+        
+        # No workers — start everything ourselves
+        asynchronous = SETTINGS['ASYNC_HANDLING']
+        start_bg_eventloop_if_wsgi = getattr(config_obj, "start_bg_eventloop_if_wsgi", True)
+        start_eventloop = asynchronous or (not asynchronous and start_bg_eventloop_if_wsgi)
+        
+        start_task_managers(
+            start_request_handling_threadpool_manager=not asynchronous,
+            start_request_handling_eventloop_manager=start_eventloop,
+            start_component_threadpool_manager=False,
+            start_automations_eventloop_manager=False,
+            recreate_managers=recreate,
+        )
+        
+        if not asynchronous and not getattr(config_obj, "no_logs", True):
+            if start_bg_eventloop_if_wsgi:
+                logger.log("Background event loop scheduled", level=logger.DEBUG)
+            else:
+                logger.log(
+                    "App argument `start_bg_eventloop_if_wsgi` is set to False. "
+                    "This may prevent protocols like `HTTP/2` or `WebSockets` from working correctly\n",
+                    level=logger.WARNING,
+                )
+
+    def to_config(self) -> AppConfig:
+        """
+        Converts the app instance to an AppConfig dataclass.
+
+        Returns:
+            An AppConfig instance containing the initialization arguments and keyword arguments.
+        """
+        return AppConfig(init_args=self.args_kwargs()[0], init_kwargs=self.args_kwargs()[1])
         
     @staticmethod
     def validate_addr(addr: str, uses_ipv6: bool = False) -> None:
@@ -347,9 +436,24 @@ class BaseApp:
         # Execute event handler.
         if event_handler:
             event_handler(event, self)
-    
+
+    def start_critical_task_managers(self, in_worker: bool = False, recreate: bool = False):
+        """
+        Starts critical task managers for the application e.g. request handling threadpool/eventloop managers or background eventloop manager.
+
+        Args:
+            in_worker: Whether the task managers are being started in a worker process.
+            recreate: Whether to recreate the task managers if they already exist.
+        """
+        self.start_critical_task_managers_conditional(self, in_worker=in_worker, recreate=recreate)
+
     def _on_app_start(self):
         """
         Internal method called on application start.
         """
         self.dispatch_event("on_start")
+
+        # Start task managers.
+        if not self.workers:
+            self.start_critical_task_managers(in_worker=False)
+

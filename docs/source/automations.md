@@ -37,6 +37,11 @@ AUTOMATION_DISPATCHER: str = "duck.automation.dispatcher.DispatcherV1"
 # Specifies whether to execute automations when the main application is deployed.
 # - When `RUN_AUTOMATIONS=True`, automations will run automatically during deployment.
 RUN_AUTOMATIONS: bool = True
+
+
+# Using Processes for Automations
+# Whether to spawn new process for running automations. Defaults to False. Synchronization is not guaranteed when set to True.
+RUN_AUTOMATIONS_IN_NEW_PROCESS: bool = False
 ```
 
 ## Usage and Explanation
@@ -71,6 +76,7 @@ class SimpleAutomation(Automation):
      start_time='immediate',
      schedules=1,
      interval=0,
+     async_=False,
 )  # Set automation schedules to -1 for infinite schedules
 ```
 

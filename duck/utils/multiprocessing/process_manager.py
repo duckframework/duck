@@ -182,6 +182,17 @@ class HeartbeatHealthCheck:
                 ``` 
         """
         return self.check_health(process, idx)
+
+
+
+
+def worker_fn_wrapper(worker_fn, name: Optional[str], *args, **kwargs):
+    # Set process title
+
+    if name:
+        setproctitle.setproctitle(name)
+
+    return worker_fn(*args, **kwargs)
         
 
 class WorkerProcessManager:
@@ -245,12 +256,6 @@ class WorkerProcessManager:
         self.running = False
         self.monitor_thread = None
         
-        def worker_fn_wrapper(*args, **kwargs):
-            # Set process title
-            p = multiprocessing.current_process()
-            setproctitle.setproctitle(p.name)
-            self.worker_fn(*args, **kwargs)
-        
         # Assign wrapper; will be called for starting child process
         self.worker_fn_wrapper = worker_fn_wrapper
 
@@ -263,26 +268,23 @@ class WorkerProcessManager:
 
         for i in range(self.num_workers):
             args = self.args_fn(i)
-            args = (i, *args) if isinstance(args, Iterable) else (i, args) # Always include index in args
             
-            if len(args) == 2:
-                if args[1] is None:
-                    args = (i, )
-            
-            if isinstance(self.health_check_fn, HeartbeatHealthCheck):
-                # Parse HeartbeatHealthCheck object in worker_fn
-                args = list(args)
-                args.insert(1, self.health_check_fn) 
-            
-            # Start the child process
+            # Resolve worker name
             name = self.worker_name_fn(i)
-            p = multiprocessing.Process(
+
+            # Create a new process with the worker function and arguments
+            process = multiprocessing.Process(
                 target=self.worker_fn_wrapper,
                 args=args,
                 name=name,
+                kwargs={"worker_fn": self.worker_fn, "name": name},
             )
-            p.start()
-            self.worker_processes.append(p)
+
+            # Start the process
+            process.start()
+
+            # Add to list of worker processes
+            self.worker_processes.append(process)
             
         if self.enable_monitoring:
             self.monitor_thread = threading.Thread(target=self._monitor_loop, daemon=True)
@@ -330,6 +332,7 @@ class WorkerProcessManager:
         if wait:
             for i, p in enumerate(self.worker_processes):
                 p.join(timeout=self.process_stop_timeout)
+
                 if p.is_alive():
                     # Force kill if possible (note: kill only on Unix)
                     try:
@@ -361,21 +364,13 @@ class WorkerProcessManager:
                 old_p.terminate()
                 old_p.join(timeout=5)
                 
-            # Start new process
+            # Resolve new args for the worker function
             args = self.args_fn(idx)
-            args = (idx, *args) if isinstance(args, Iterable) else (idx, args) # Always include index in args
-
-            if len(args) == 2:
-                if args[1] is None:
-                    args = (idx, )
-                    
-            if isinstance(self.health_check_fn, HeartbeatHealthCheck):
-                # Parse HeartbeatHealthCheck object in worker_fn
-                args = list(args)
-                args.insert(1, self.health_check_fn) 
             
-            # Start the child process
+            # Resolve new worker name
             name = self.worker_name_fn(idx)
+
+            # Create a new process with the worker function and arguments
             new_p = multiprocessing.Process(
                 target=self.worker_fn_wrapper,
                 args=args,
@@ -383,8 +378,10 @@ class WorkerProcessManager:
                 daemon=self.daemon,
             )
             
-            # Start and update worker process
+            # Start worker process
             new_p.start()
+
+            # Replace old process with new one in the list
             self.worker_processes[idx] = new_p
             
             # Log something if logs enabled.
@@ -399,7 +396,10 @@ class WorkerProcessManager:
         Monitor thread: checks worker health/liveness and restarts unhealthy/dead workers.
         Non-blocking for main thread.
         """
-        time.sleep(2) # Sleep a little
+        # Sleep a little
+        time.sleep(2)
+
+        # Initialize heartbeat counter
         heartbeat_never_called_counter = 0
         
         while self.running:
@@ -416,7 +416,8 @@ class WorkerProcessManager:
                             
                             if self.enable_logs and heartbeat_never_called_counter > 0:
                                 # Don't log first error of this type, give .
-                                logger.log(f"Exception during health_check_fn: {e}", level=logger.WARNING)
+                                logger.log(f"Exception during process health_check_fn: {e}", level=logger.WARNING)
+
                                 if self.verbose_logs:
                                     logger.log_exception(e)
                                     
@@ -435,11 +436,17 @@ class WorkerProcessManager:
                             
                         except Exception as e:
                             healthy = False
+
                             if self.enable_logs:
                                 logger.log(f"Exception during health_check_fn: {e}", level=logger.WARNING)
+                                
                                 if self.verbose_logs:
                                     logger.log_exception(e)
+                            
+                            # Sleep a little to avoid busy-looping
                             time.sleep(2)
+
+                            # Continue monitoring
                             continue
                              
                     # Process is not healthy

@@ -42,3 +42,21 @@ class ValidationError(DBException):
 
         return [self.detail]
 
+
+class FieldError(DBException, ValueError):
+    """
+    Raised when a lookup or ordering refers to an unknown field.
+    """
+
+
+class ObjectDoesNotExist(DBException, LookupError):
+    """
+    Raised by `get` or `async_get` when no row matches.
+    """
+
+
+class MultipleObjectsReturned(DBException, LookupError):
+    """
+    Raised by `get` or `async_get` when more than one row matches.
+    """
+

@@ -3,22 +3,21 @@ Automation to obtain or renew an SSL certificate using Certbot.
 This ensures your Duck server maintains a valid HTTPS connection
 by automatically handling certificate issuance and renewal.
 """
-import re
+
 import os
 import sys
 import time
 import subprocess
-import configparser
 
 from pathlib import Path
-from typing import Any, Optional, Union, Tuple
+from typing import Optional, Union, Tuple
 
 from duck.exceptions.all import SettingsError
-from duck.http.core.handler import ResponseHandler
 from duck.automation import Automation
 from duck.settings import SETTINGS
 from duck.logging import logger
 from duck.utils.path import joinpaths
+from duck.meta import Meta
 from duck.utils.filelock import (unlock_file, open_and_lock)
 
 
@@ -52,7 +51,8 @@ class BaseCertbotAutoSSL(Automation):
     """
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
-        self.app = None
+
+        # Initialize the automation with default values and settings.
         self.certbot_root = SETTINGS["CERTBOT_ROOT"]
         self.config_path = joinpaths(str(self.certbot_root), f"renewal/{self.certname}.conf")
         
@@ -73,54 +73,11 @@ class BaseCertbotAutoSSL(Automation):
         
         # Return file content instead
         data = None
+
         with open(path, "r") as fd:
             data = fd.read()
+
         return data
-        
-    def patch_microapp(self, microapp):
-        """
-        Applies patches to microapp view method so that route `certbot`acme challenge files
-        will not be redirected to `HTTPS` but rather be handled directly.
-        
-        Notes:
-        - Only useful if `ENABLE_HTTPS=True`.
-        """
-        default_view = microapp.view
-        default_async_view = microapp.async_view
-        
-        def wrapped_view(request, request_processor):
-            """
-            Micro application `view` method patched with new functionality.
-            """
-            route = "/.well-known/.*"
-            pattern = re.compile(route)
-            
-            if pattern.fullmatch(request.path):
-                # This is an acme verification challenge path
-                response = request_processor.get_response(request)
-                response.payload_obj.http_version = "HTTP/1.1" # http may be set to HTTP/2
-                return response
-            else:
-                return default_view(request, request_processor)
-        
-        async def async_wrapped_view(request, request_processor):
-            """
-            Micro application `async_view` method patched with new functionality.
-            """
-            route = "/.well-known/.*"
-            pattern = re.compile(route)
-            
-            if pattern.fullmatch(request.path):
-                # This is an acme verification challenge path
-                response = await request_processor.get_response(request)
-                response.payload_obj.http_version = "HTTP/1.1" # http may be set to HTTP/2
-                return response
-            else:
-                return await default_async_view(request, request_processor)
-        
-        # Apply view mathod patch
-        microapp.view = wrapped_view
-        microapp.async_view = async_wrapped_view
         
     def on_start(self):
         if not SETTINGS["ENABLE_HTTPS"]:
@@ -168,10 +125,11 @@ class BaseCertbotAutoSSL(Automation):
         with open(config_path, "r") as f:
             for line in f:
                 line = line.strip()
+                
                 for key in args:
                     if line.startswith(key):
-                        _, value = line.split("=", 1)
-                        values[key] = value.strip()
+                        _, v = line.split("=", 1)
+                        values[key] = v.strip()
                         break  # Avoid rechecking other keys for this line
     
                 if all(values[k] is not None for k in args):
@@ -186,6 +144,7 @@ class BaseCertbotAutoSSL(Automation):
         """
         cert_data = None
         key_data = None
+
         self.config = self.extract_config_values(self.config_path, "fullchain", "privkey")
         self.key_path = self.config.get("privkey", None)
         self.fullchain_path = self.config.get("fullchain", None)
@@ -236,16 +195,19 @@ class BaseCertbotAutoSSL(Automation):
           
         if cert_data or key_data:
              logger.log("CertbotAutoSSL: SSL credentials updated\n", level=logger.DEBUG)
-             
-             # Reload ssl context
+
              try:
-                 reloaded = self.app.server.reload_ssl_context()
-                 if reloaded:
-                     logger.log("CertbotAutoSSL: Reloaded server SSL context", level=logger.DEBUG)
+                # Send a signal to the server to reload SSL context
+                from duck.http.core.httpd.servers import HTTPServer
+
+                HTTPServer.send_ipc_message("reload_ssl_context")
+
+                # Log success message
+                logger.log("CertbotAutoSSL: SSL context reload signal sent to server", level=logger.DEBUG)
+
              except Exception as e:
-                 logger.log("CertbotAutoSSL: Failed to reload server SSL context: {e}", level=logger.WARNING)
-                 if SETTINGS['DEBUG']:
-                     logger.log_exception(e)   
+                logger.log(f"CertbotAutoSSL: Failed to reload SSL context: {str(e)}", level=logger.WARNING)
+             
         else:
             if not SETTINGS['DEBUG']:
                 logger.log("CertbotAutoSSL: No update has been performed", level=logger.DEBUG)
@@ -255,8 +217,7 @@ class BaseCertbotAutoSSL(Automation):
         certbot_email = SETTINGS["CERTBOT_EMAIL"]
         certbot_executable = SETTINGS.get("CERTBOT_EXECUTABLE")
         certbot_extra_args = SETTINGS.get("CERTBOT_EXTRA_ARGS", [])
-        self.app = app = self.get_running_app()
-        domain = app.domain
+        domain = Meta.get_metadata("DUCK_SERVER_DOMAIN")
         called_before = False
         
         if hasattr(self, "_called_before"):
@@ -265,12 +226,6 @@ class BaseCertbotAutoSSL(Automation):
         else:
             self._called_before = True
             
-        if hasattr(app, "force_https_app"):
-            https_redirect_app = app.force_https_app
-            
-            # Patch https redirect micro app
-            self.patch_microapp(https_redirect_app)
-        
         if not os.path.isdir(certbot_root):
             os.makedirs(certbot_root, exist_ok=True) # create certbot root if not directory exists
             
@@ -278,17 +233,17 @@ class BaseCertbotAutoSSL(Automation):
             logger.log("CertbotAutoSSL: Running Certbot for SSL renewal", level=logger.DEBUG)
         
         # Ensure domain is set
-        if not app.is_domain_set:
+        if domain == "localhost" or not domain:
             logger.log(
-                "CertbotAutoSSL: Domain not set, set using the -d flag",
+                "CertbotAutoSSL: Domain not set, skipping SSL certificate generation",
                 level=logger.WARNING
             )
             self.disable_execution = True
             return
          
-        while not app.started:
-            time.sleep(.5) # wait for app to start
-            
+        # Wait for app to start
+        time.sleep(2)
+
         # Construct Certbot command
         bin_dir = Path(sys.executable).parent
         default_certbot_exe = bin_dir / "certbot"
@@ -348,6 +303,7 @@ class BaseCertbotAutoSSL(Automation):
         except Exception as e:
             self.disable_execution = True
             logger.log(f"CertbotAutoSSL: Unexpected error: {str(e)}\n", level=logger.WARNING)
+
 
 # Instantiate the automation
 CertbotAutoSSL = BaseCertbotAutoSSL(

@@ -12,6 +12,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import DeclarativeBase, Session
 
 from duck.db.fields import AutoField, BaseField, ValidationError
+from duck.db.queryset import QuerySet
 from duck.utils.string import to_snake_case, pluralize
 
 
@@ -54,6 +55,7 @@ class BaseModel(DeclarativeBase):
 
     metadata = MetaData(naming_convention=NAMING_CONVENTION)
     fields: ClassVar[dict[str, BaseField]] = {}
+    queryset_class: ClassVar[type[QuerySet]] = QuerySet
 
     def __init_subclass__(cls, **kwargs: Any) -> None:
         """
@@ -120,6 +122,19 @@ class BaseModel(DeclarativeBase):
 
         return inherited, pending
 
+    @classmethod
+    def query(cls, session: AsyncSession | None = None) -> QuerySet:
+        """
+        Start a queryset for this model.
+
+        Args:
+            session: Session bound to the queryset, optional.
+
+        Returns:
+            A queryset of the model's `queryset_class`.
+        """
+        return cls.queryset_class(cls, session)
+    
     @classmethod
     def describe_fields(cls, editable_only: bool = True) -> list[dict[str, Any]]:
         """

@@ -13,6 +13,7 @@ This module provides classes and utilities to define and manage automated tasks.
 
 ```py
 import os
+
 from duck.automation.dispatcher import DispatcherV1
 from duck.automation.trigger import NoTrigger
 
@@ -29,6 +30,7 @@ automation = SimpleAutomation(
     start_time='immediate',
     schedules=1,
     interval=0,
+    async_=False,  # Set to True for asynchronous execution
 )  # Set automation schedules to -1 for infinite schedules
 
 # Instantiate a trigger that executes immediately
@@ -66,6 +68,7 @@ import time
 import asyncio
 import datetime
 import threading
+
 from typing import Callable, Optional
 
 from duck.contrib.sync import ensure_async
@@ -85,7 +88,7 @@ class AutomationThread(threading.Thread):
     Threading class for Automations execution.
     """
 
-    def set_on_stop_callback(self, callback: callable):
+    def set_on_stop_callback(self, callback: Callable):
         """
         Set a callback that will be called whenever the thread finishes execution.
 
@@ -94,6 +97,8 @@ class AutomationThread(threading.Thread):
         """
         if not callable(callback):
             raise TypeError(f"Callback should be a callable object not {type(callback).__name__}.")
+
+        # Assign the callback
         self.on_stop_callback = callback
 
     def on_stop(self):
@@ -107,7 +112,11 @@ class AutomationThread(threading.Thread):
 
     def start(self, *args, **kw):
         returned = super().start(*args, **kw)
+
+        # Call on stop event
         self.on_stop()
+
+        # Return the final returned value
         return returned
 
 
@@ -157,7 +166,6 @@ class Automation:
             interval (int | float): The time period in seconds between successive runs of the Automation.
             description (str, optional): A brief description of the Automation. Defaults to an empty string.
         """
-        self.__running_app = None
         self.__first_execution = False
         self.__execution_times = 0
         self.__started_at = None
@@ -201,11 +209,14 @@ class Automation:
         # start_time checks
         if isinstance(start_time, datetime.datetime):
             now = datetime.datetime.now()
+
             if start_time < now:
                 diff_dict: dict = datetime_difference(now, start_time)
                 diff = build_readable_date(diff_dict)
+
                 if diff == "Just now":
                     diff = "Less than a second"
+
                 raise AutomationError(
                     f'Start time for the automation "{self.__class__.__name__}" has already passed, difference: {diff}'
                 )
@@ -217,8 +228,8 @@ class Automation:
                 )
         else:
             if not start_time:
-                raise AutomationError(
-                    "Please provide start time for the automation.")
+                raise AutomationError("Please provide start time for the automation.")
+            
             raise AutomationError(
                 "Start time provided is not recognized, should be either a string or datetime object."
             )
@@ -237,6 +248,7 @@ class Automation:
         else:
             if not schedules:
                 raise AutomationError("Number of schedules required.")
+            
             raise AutomationError(
                 f"Number of shedules should an integer not {type(schedules).__name__}"
             )
@@ -298,9 +310,11 @@ class Automation:
         if not self.finished:
             if self.is_running:
                 raise AutomationError("Automation still running.")
+            
             raise AutomationError(
                 "The automation was never started so the time it finished cannot be given."
             )
+        
         return self.__finished_at # type: ignore
         
     @property
@@ -428,26 +442,6 @@ class Automation:
         Called before the main application termination.
         """
         pass
-        
-    def get_running_app(self):
-        """
-        Returns the main running application
-        """
-        if not self.__running_app:
-            raise AutomationError("Main running application is not yet set.")
-        return self.__running_app
-        
-    def set_running_app(self, app):
-        """
-        Set the main running application
-        """
-        from duck.app import App
-
-        if not isinstance(app, App):
-            raise AutomationError(
-                f"Invalid application type: '{type(app).__name__}'. Expected instance of 'duck.app.App'."
-            )
-        self.__running_app = app
 
     def start(self):
         """
