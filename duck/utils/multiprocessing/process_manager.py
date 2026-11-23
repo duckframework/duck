@@ -58,13 +58,11 @@ finally:
 import time
 import threading
 import multiprocessing
-import setproctitle
 
 from typing import (
     Callable,
     Optional,
     Union,
-    Iterable,
 )
 
 from duck.exceptions.all import SettingsError
@@ -84,116 +82,119 @@ class HeartbeatUpdateNeverCalled(Exception):
 
 class HeartbeatHealthCheck:
     """
-    Process Health Check using heartbeat approach.  
-    
+    Process health check using a heartbeat approach.
+
+    Heartbeats are stored in shared memory, so the object can be passed
+    directly in `multiprocessing.Process` args.
+
     Example:
     ```py
-    healthcheck = HeartbeatHealthCheck(...)
-                
+    healthcheck = HeartbeatHealthCheck(heartbeat_timeout=10, max_processes=4)
+
     def worker_fn(idx, healthcheck, ...):
         while True:
             healthcheck.update_heartbeat(idx)
             # Some tasks here
             ...
-    ``` 
+
+    process = multiprocessing.Process(target=worker_fn, args=(0, healthcheck))
+    process.start()
+    ```
     """
-    def __init__(self, heartbeat_timeout: float):
+
+    def __init__(self, heartbeat_timeout: float, max_processes: int):
         """
-        Initialize heartbeat health check.
+        Initialize the heartbeat health check.
+
+        Args:
+            heartbeat_timeout (float): Seconds allowed between heartbeats
+                before a process is considered unhealthy.
+
+            max_processes (int): Maximum number of processes to track.
+                Valid indexes are `0` to `max_processes - 1`.
         """
         self.heartbeat_timeout = heartbeat_timeout
-        self._multiprocessing_manager = multiprocessing.Manager()
-        self._heartbeats = self._multiprocessing_manager.dict()
-        
+        self.max_processes = max_processes
+
+        # One shared double per process, 0.0 means no heartbeat yet
+        self.heartbeats = multiprocessing.Array("d", max_processes, lock=False)
+
     def update_heartbeat(self, idx: int):
         """
-        Update last heartbeat.
-        
+        Update the last heartbeat of a process.
+
         Args:
             idx (int): Index of the process, usually provided to `worker_fn`.
-         
+
         Raises:
-            RuntimeError: If the function is called in main process or not in a child process.
+            RuntimeError: If called in the main process instead of a child process.
+            IndexError: If `idx` is outside the tracked range.
         """
         if not multiprocessing.parent_process():
             raise RuntimeError("This method must be used in a child process, not main process.")
-        self._heartbeats[idx] = time.time()
-       
+        self.heartbeats[idx] = time.time()
+
     def check_health(self, process: multiprocessing.Process, idx: int) -> bool:
-         """
-         Checks if last heartbeat hasn't reached a timeout. This may indicate an unhealthy process.
-         
-         Returns:
-             bool: True if last heartbeat hasn't reached a timeout else False.
-         
-         Raises:
-             HeartbeatUpdateNeverCalled: Raised if no heartbeat update has never been called. 
-                 This avoids mistakenly using this approach but not upating heartbeats by calling `update_heartbeat`. 
-                 In a process loop, heartbeat update must be called initialialy before handling any tasks.  
-                 
-                 Example:
-                 ```py
-                 healthcheck = HeartbeatHealthCheck(...)
-                 
-                 def worker_fn(idx, healthcheck, ...):
-                     while True:
-                         healthcheck.update_heartbeat(idx)
-                         # Some tasks here
-                         ...
-                 ``` 
-         """
-         if not self._heartbeats:
-             raise HeartbeatUpdateNeverCalled("Heartbeats are empty, meaning you may not be calling `update_heartbeat` in your child process.")
+        """
+        Check whether the last heartbeat has reached the timeout.
 
-         # Last heartbeat timestamp for the given process index
-         last_beat = self._heartbeats.get(idx, 0)
+        A timed out heartbeat may indicate an unhealthy process.
 
-         if time.time() - last_beat > self.heartbeat_timeout:
-             return False  # Too long since last heartbeat
-         
-         return True    
-        
+        Args:
+            process (multiprocessing.Process): The process being checked.
+            idx (int): Index of the process.
+
+        Returns:
+            bool: True if the last heartbeat hasn't timed out, else False.
+
+        Raises:
+            HeartbeatUpdateNeverCalled: If no heartbeat has ever been recorded.
+                In a process loop, call `update_heartbeat` before handling
+                any tasks.
+        """
+        # Raw snapshot avoids locking on every read
+        beats = self.heartbeats[:]
+
+        if not any(beats):
+            raise HeartbeatUpdateNeverCalled(
+                "Heartbeats are empty, meaning you may not be calling `update_heartbeat` in your child process."
+            )
+
+        return time.time() - beats[idx] <= self.heartbeat_timeout
+
     def __call__(self, process: multiprocessing.Process, idx: int) -> bool:
         """
-        Checks if last heartbeat hasn't reached a timeout. This may indicate an unhealthy process.
-        
+        Check process health, so the object can be used as a callable.
+
+        Args:
+            process (multiprocessing.Process): The process being checked.
+            idx (int): Index of the process.
+
         Returns:
-            bool: True if last heartbeat hasn't reached a timeout else False.
-        
+            bool: True if the last heartbeat hasn't timed out, else False.
+
         Raises:
-            HeartbeatUpdateNeverCalled: Raised if no heartbeat update has never been updated. 
-                This avoids mistakenly using this approach but not upating heartbeats by calling `update_heartbeat`. 
-                In a process loop, heartbeat update must be called initialialy before handling any tasks.  
-                
-                Example:
-                ```py
-                healthcheck = HeartbeatHealthCheck(...)
-                
-                manager = WorkerProcessManager(
-                    health_check_fn=healthcheck,
-                    ...
-                )
-                
-                def worker_fn(idx, healthcheck, ...):
-                    while True:
-                        healthcheck.update_heartbeat(idx)
-                        # Some tasks here
-                        ...
-                ``` 
+            HeartbeatUpdateNeverCalled: If no heartbeat has ever been recorded.
         """
         return self.check_health(process, idx)
 
 
+def worker_fn_wrapper(*args, **kwargs):
+    """
+    Wrapper function for the worker_fn.
+    """
+    import setproctitle
 
+    worker_fn = kwargs.pop("_process_worker_fn") # This might raise exception if _process_fn not in kwargs
 
-def worker_fn_wrapper(worker_fn, name: Optional[str], *args, **kwargs):
     # Set process title
+    name = kwargs.pop("_process_name", None)
 
     if name:
         setproctitle.setproctitle(name)
 
     return worker_fn(*args, **kwargs)
-        
+    
 
 class WorkerProcessManager:
     """
@@ -217,7 +218,7 @@ class WorkerProcessManager:
         num_workers: int,
         args_fn: Optional[Callable[[int], tuple]] = None,
         worker_name_fn: Optional[Callable[[int], str]] = None,
-        health_check_fn: Optional[Union[Callable[[multiprocessing.Process], bool], HeartbeatHealthCheck]] = None,
+        health_check_fn: Optional[Union[Callable[[multiprocessing.Process, int], bool], HeartbeatHealthCheck]] = None,
         restart_timeout: Union[int, float] = 5,
         enable_logs: bool = True,
         verbose_logs: bool = True,
@@ -227,22 +228,43 @@ class WorkerProcessManager:
     ):
         """
         Args:
-            worker_fn (Callable): Function executed by each worker process.
-            num_workers (int): Number of worker processes to spawn.
-            args_fn (Optional[Callable]): Callable (idx) => tuple for args per worker.
-            worker_name_fn (Optional[Callable]): Callable (idx) => str; worker process name.
-            health_check_fn (Optional[Union[Callable[[multiprocessing.Process], bool], HeartbeatHealthCheck): Callable (Process) => bool: Function to check health; must return True if worker healthy, False otherwise. 
+            worker_fn (Callable):
+                Function executed by each worker process.
+
+            num_workers (int):
+                Number of worker processes to spawn.
+
+            args_fn (Optional[Callable]):
+                Callable (idx) => tuple for args per worker.
+
+            worker_name_fn (Optional[Callable]):
+                Callable (idx) => str; worker process name.
+
+            health_check_fn (Optional[Union[Callable[[multiprocessing.Process, int], bool], HeartbeatHealthCheck]]):
+                Callable (Process, int) => bool: Function to check health; must return True if worker healthy, False otherwise.
                 You can just supply `HeartbeatHealthCheck` object instead to use heartbeat health check.
-            restart_timeout (int|float): Seconds to wait before restart on process death.
-            enable_logs (bool): Enable info/warning logging.
-            verbose_logs (bool): Enable full exception trace logs.
-            enable_monitoring (bool): Start monitor thread automatically.
-            process_stop_timeout (Optional[float]): Maximum seconds to wait for worker to stop. Will be parsed to `join()` method.
-            daemon (bool): Whether to start daemon processes. Defaults to False.
+
+            restart_timeout (int|float):
+                Seconds to wait before restart on process death.
+
+            enable_logs (bool):
+                Enable info/warning logging.
+
+            verbose_logs (bool):
+                Enable full exception trace logs.
+
+            enable_monitoring (bool):
+                Start monitor thread automatically.
+
+            process_stop_timeout (Optional[float]):
+                Maximum seconds to wait for worker to stop. Will be parsed to `join()` method.
+
+            daemon (bool):
+                Whether to start daemon processes. Defaults to False.
         """
         self.worker_fn = worker_fn
         self.num_workers = num_workers
-        self.args_fn = args_fn or (lambda idx: ())
+        self.args_fn = args_fn or (lambda _: ())
         self.worker_name_fn = worker_name_fn or (lambda idx: f"worker-{idx}")
         self.health_check_fn = health_check_fn
         self.restart_timeout = restart_timeout
@@ -277,7 +299,7 @@ class WorkerProcessManager:
                 target=self.worker_fn_wrapper,
                 args=args,
                 name=name,
-                kwargs={"worker_fn": self.worker_fn, "name": name},
+                kwargs={"_process_name": name, "_process_worker_fn": self.worker_fn},
             )
 
             # Start the process
@@ -376,6 +398,7 @@ class WorkerProcessManager:
                 args=args,
                 name=name,
                 daemon=self.daemon,
+                kwargs={"_process_name": name, "_process_worker_fn": self.worker_fn},
             )
             
             # Start worker process
@@ -406,8 +429,12 @@ class WorkerProcessManager:
             try:
                 for idx, p in enumerate(list(self.worker_processes)):
                     healthy = p.is_alive()
+                    unhealthy_msg = f"Detected dead worker process ({p.name}, pid={p.pid}), restarting..."
 
                     if healthy and self.health_check_fn:
+                        # Thread is alive so the default unhealthy msg must explicitly say worker unhealthy
+                        unhealthy_msg = f"Detected unhealthy worker process ({p.name}, pid={p.pid}), restarting..."
+
                         try:
                             healthy = self.health_check_fn(p, idx)
 
@@ -452,11 +479,12 @@ class WorkerProcessManager:
                     # Process is not healthy
                     if not healthy:
                         if self.enable_logs:
-                            logger.log(
-                                f"Detected unhealthy/dead worker ({p.name}, pid={p.pid}), restarting...",
-                                level=logger.WARNING,
-                            )
+                            logger.log(unhealthy_msg, level=logger.WARNING)
+
+                        # Restart the worker process
                         self._restart_worker(idx)
+
+                        # Sleep for restart_timeout to avoid busy-looping
                         time.sleep(self.restart_timeout)
                 
                 # Sleep a little
@@ -465,6 +493,7 @@ class WorkerProcessManager:
             except Exception as e:
                 if self.enable_logs:
                     logger.log(f"Error in monitor loop: {e}", level=logger.WARNING)
+
                     if self.verbose_logs:
                         logger.log_exception(e)
 
@@ -480,10 +509,12 @@ class WorkerProcessManager:
         Each dict contains (name, pid, alive).
         """
         status = []
-        for i, p in enumerate(self.worker_processes):
+
+        for _, p in enumerate(self.worker_processes):
             status.append({
                 "name": p.name,
                 "pid": p.pid,
                 "alive": p.is_alive()
             })
+
         return status

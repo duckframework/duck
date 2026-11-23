@@ -10,6 +10,7 @@ from typing import (
 )
 
 from duck.settings import SETTINGS
+from duck.app.base import BaseApp
 from duck.http.core.httpd.httpd import (
     BaseMicroServer,
     BaseServer,
@@ -17,14 +18,12 @@ from duck.http.core.httpd.httpd import (
 from duck.http.core.httpd.http2 import BaseHTTP2Server
 from duck.utils.xsocket import xsocket
 
- 
-BaseServer = (
-    BaseHTTP2Server if SETTINGS["SUPPORT_HTTP_2"]
-    else BaseServer
-)
+
+if SETTINGS["SUPPORT_HTTP_2"]:
+    BaseServer = BaseHTTP2Server
 
 
-class HTTPServer(BaseServer):
+class HTTPServer(BaseServer): # type: ignore
     """
     HTTPServer class for handling requests.
     """
@@ -37,7 +36,7 @@ class HTTPServer(BaseServer):
     def __init__(
         self,
         addr: Tuple[str, int],
-        application: Union["App", "MicroApp"],
+        application: BaseApp,
         domain: Optional[str] = None,
         uses_ipv6: bool = False,
         enable_ssl: bool = False,
@@ -55,7 +54,7 @@ class HTTPServer(BaseServer):
             addr (Tuple[str, int]):
                 Tuple of address and port.
         
-            application (Union[App, MicroApp]):
+            application (BaseApp):
                 The application that is using this server. Can be either duck main app or micro app.
         
             domain (Optional[str]):
@@ -121,7 +120,7 @@ class MicroHTTPServer(BaseMicroServer, HTTPServer):
     def __init__(
         self,
         addr: Tuple[str, int],
-        microapp: "MicroApp",
+        application: BaseApp,
         domain: Optional[str] = None,
         uses_ipv6: bool = False,
         enable_ssl: bool = False,
@@ -132,14 +131,15 @@ class MicroHTTPServer(BaseMicroServer, HTTPServer):
         id: Optional[str] = None,
         sock: Optional[xsocket] = None,
     ):
-
-        # Set the microapp for this server
-        self.set_microapp(microapp)
-
+        from duck.app.microapp import MicroApp
+        
+        if not isinstance(application, MicroApp):
+            raise ValueError(f"MicroApp instance expected for argument `application` but received {type(application)} instead.")
+        
         # Super initialize
         super().__init__(
             addr,
-            microapp,
+            application=application,
             domain=domain,
             uses_ipv6=uses_ipv6,
             enable_ssl=enable_ssl,

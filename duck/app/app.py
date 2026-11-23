@@ -655,7 +655,7 @@ class App(BaseApp):
                         log_message=log_message,
                         start_automations_eventloop_manager=True,
                         in_new_process=True,
-                        process_name=f"duck-automations-dispatcher",
+                        process_name=f"duck-automations",
                     )
             else:
                 if not self.automations_dispatcher_future or not self.automations_dispatcher_future.running():
@@ -686,7 +686,9 @@ class App(BaseApp):
             log_to_console (bool): Whether to an exit message log to console.
             wait (bool): Whether to wait for termination. Defaults to True but with a timeout.
         """
-        self.server.stop_server(log_to_console=log_to_console, wait=wait)
+        # Waiting for server termination may be slow, so we don't wait here.
+        # Also, waiting is causing a small issue where final stop messsage is not being logged because of worker thread/process join() method.
+        self.server.stop_server(log_to_console=log_to_console, wait=False)
 
         if (
             stop_https_redirect_server
@@ -1070,6 +1072,27 @@ class App(BaseApp):
     
         return True
         
+    def setup(self, skip_original_setup: bool = False):
+        """
+        Sets up the Duck application environment.
+
+        This method is called before the application starts running. It performs
+        necessary setup tasks such as initializing configurations, preparing
+        resources, and ensuring that the environment is ready for the application
+        to run.
+
+        Args:
+            skip_original_setup: If True, skips the original setup process (from duck.setup). Defaults to False.
+        """
+        from duck.setup import setup
+        
+        # Setup Duck environment and the entire application.
+        if not skip_original_setup:
+            setup()
+
+        # Record application metadata and run the server
+        self.record_metadata()     
+        
     def run(self, print_ansi_art: bool = True, with_supervisor: bool = True):
         """
         Runs the Duck application.
@@ -1078,16 +1101,12 @@ class App(BaseApp):
             print_ansi_art: Whether to display the Duck ASCII art on startup.
             with_supervisor: Whether to run the app in supervised mode. Defaults to True.
         """
-        from duck.setup import setup
-        
-        def wrapped_run():
 
-            if not self.skip_setup:
-                # Setup Duck environment and the entire application.
-                setup()
-                
-            # Record application metadata and run the server
-            self.record_metadata()
+        def wrapped_run():
+            """
+            Internal method to run the application with setup and runtime executor.
+            """
+            self.setup(skip_original_setup=self.skip_setup)
             
             # Start runtime executor
             self.runtime_executor.start(max_workers=2)

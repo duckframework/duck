@@ -122,7 +122,7 @@ class MicroApp(BaseApp):
         # Create server with processed data.
         self.server = MicroHTTPServer(
             addr=(self.addr, self.port),
-            microapp=self,
+            application=self,
             domain=self.domain,
             uses_ipv6=self.uses_ipv6,
             enable_ssl=self.enable_https,

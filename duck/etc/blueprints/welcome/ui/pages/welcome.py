@@ -1,8 +1,8 @@
 """
 WelcomePage — the page shown to new users upon installing Duck Framework.
 
-Assembles the navbar, hero, stats ticker, features grid, code showcase,
-links section, and footer. Injects interactive JS for the cursor glow,
+Assembles the navbar, a glass card (hero, stats ticker, features grid,
+code showcase, links section), and footer. Injects interactive JS for the
 particle field, count-up stats, and install-command copy button.
 """
 
@@ -23,8 +23,7 @@ class WelcomePage(Page):
     """
     The welcome / onboarding page shown after installing Duck Framework.
 
-    Static and purely presentational — all interactivity (cursor glow,
-    particles, count-up, copy button) runs client-side via injected JS,
+    Static and purely presentational — all interactivity (particles, count-up, copy button) runs client-side via injected JS,
     since this page is shown before any project-specific setup exists.
     """
 
@@ -55,13 +54,27 @@ class WelcomePage(Page):
         """
         shell = FlexContainer(
             klass="wc-shell",
-            style={
-                "flex-direction": "column",
-                "gap": "15px",
-            },
+            style={"flex-direction": "column"},
             children=[
                 self.build_background_layers(),
                 NavBar(),
+                self.build_card(),
+                Footer(),
+            ],
+        )
+
+        self.add_to_body(shell)
+
+    def build_card(self) -> Container:
+        """
+        Returns the main glass card holding all page sections.
+
+        Returns:
+            A Container styled as the page card.
+        """
+        return Container(
+            klass="wc-page",
+            children=[
                 HeroSection(),
                 StatsTicker(),
                 self.build_section_label("Why Duck Framework"),
@@ -70,27 +83,31 @@ class WelcomePage(Page):
                 CodeShowcase(),
                 self.build_section_label("Learn More"),
                 LinksSection(),
-                Footer(),
             ],
         )
 
-        self.add_to_body(shell)
-
     def build_background_layers(self) -> Container:
         """
-        Returns the ambient background elements: glow orb, scan line,
-        particle field, and mouse-follow glow.
+        Returns the ambient background elements: watermark, scan line,
+        and particle field.
 
         Returns:
             A Container holding all background decoration elements.
         """
         return Container(
-            inner_html=(
-                '<div class="wc-glow-orb" aria-hidden="true"></div>'
-                '<div class="wc-scanline" aria-hidden="true"></div>'
-                '<div class="wc-particles" id="wc-particles" aria-hidden="true"></div>'
-                '<div class="wc-cursor-glow" id="wc-cursor-glow" aria-hidden="true"></div>'
-            ),
+            children=[
+                Container(
+                    klass="wc-watermark",
+                    props={"aria-hidden": "true"},
+                    children=[Container(element="span", text="🦆")],
+                ),
+                Container(klass="wc-scanline", props={"aria-hidden": "true"}),
+                Container(
+                    id="wc-particles",
+                    klass="wc-particles",
+                    props={"aria-hidden": "true"},
+                ),
+            ],
         )
 
     def build_section_label(self, text: str) -> Container:
@@ -109,8 +126,7 @@ class WelcomePage(Page):
         """
         Injects the client-side JS powering all page interactivity.
 
-        Covers: floating particles, mouse-follow ambient glow,
-        count-up stat animation on scroll, and the install command
+        Covers: floating particles, count-up stat animation on scroll, and the install command
         copy-to-clipboard behaviour.
         """
         script = Script(inner_html=self.interactive_js())
@@ -144,23 +160,6 @@ class WelcomePage(Page):
                 ].join(';');
                 container.appendChild(dot);
             }
-        })();
-
-        // Mouse-follow ambient glow
-        (function cursorGlow() {
-            const glow = document.getElementById('wc-cursor-glow');
-            if (!glow) return;
-
-            // Disable on touch devices to avoid jank
-            if (window.matchMedia('(pointer: coarse)').matches) {
-                glow.style.display = 'none';
-                return;
-            }
-
-            document.addEventListener('mousemove', function (e) {
-                glow.style.left = e.clientX + 'px';
-                glow.style.top = e.clientY + 'px';
-            });
         })();
 
         // Count-up animation for the stats ticker, triggered on scroll into view
@@ -211,7 +210,7 @@ class WelcomePage(Page):
             if (!card || !label) return;
 
             card.addEventListener('click', function () {
-                const text = 'pip install duck-framework';
+                const text = card.querySelector('.wc-install-cmd').textContent;
                 navigator.clipboard.writeText(text).then(function () {
                     label.textContent = 'copied!';
                     card.classList.add('copied');

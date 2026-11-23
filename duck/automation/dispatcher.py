@@ -134,8 +134,6 @@ class AutomationDispatcher:
         Notes:
             This only stop automations that are about to execute their next execution cycle.
         """
-        print("Stopping automations dispatcher and all its automations...")
-
         self.__force_stop = True # Stops processing of all other automations.
 
         for executed_automation in self.executed_automations:

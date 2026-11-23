@@ -18,7 +18,7 @@ from . import views
 issues = get_dashboard_security_issues()
 
 if issues:
-    logger.warn(InsecureDashboardWarning, f"Dashboard is not securely configured [{len(issues)} issue(s) found]")
+    logger.warn(f"Dashboard is not securely configured [{len(issues)} issue(s) found]", InsecureDashboardWarning)
 
 if not SETTINGS["ENABLE_COMPONENT_SYSTEM"]:
     logger.log("Lively Component System is disabled yet the Dashboard requires it", level=logger.WARNING)

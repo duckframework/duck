@@ -135,7 +135,7 @@ def _start_automations_dispatcher(
     log_message: bool = True,
     start_automations_eventloop_manager: bool = True,
     in_new_process: bool = False,
-    process_name: Optional[str] = "duck-automations-dispatcher"
+    process_name: Optional[str] = "duck-automations"
 ):
     """
     Starts automations dispatcher for running and managing automations on runtime.
@@ -166,7 +166,7 @@ def _start_automations_dispatcher(
 
     if in_new_process:
         # Set process name.
-        setproctitle.setproctitle(process_name or "duck-automations-dispatcher")
+        setproctitle.setproctitle(process_name or "duck-automations")
 
     # Start automations dispatcher
     dispatcher.start()
@@ -176,7 +176,7 @@ def start_automations_dispatcher(
     log_message: bool = True,
     start_automations_eventloop_manager: bool = True,
     in_new_process: bool = False,
-    process_name: Optional[str] = "duck-automations-dispatcher"
+    process_name: Optional[str] = "duck-automations"
 ) -> Optional[multiprocessing.Process]:
     """
     Starts automations dispatcher for running and managing automations on runtime.
@@ -185,7 +185,7 @@ def start_automations_dispatcher(
         log_message (bool): Whether to log a message when starting the dispatcher. Defaults to True.
         start_automations_eventloop_manager (bool): Whether to start the background event loop manager for automations. Defaults to True.
         in_new_process (bool): Whether to start the dispatcher in a new process. Defaults to False.
-        process_name (Optional[str]): Name of the process. Defaults to "duck-automations-dispatcher".
+        process_name (Optional[str]): Name of the process. Defaults to "duck-automations".
 
     Returns:
         Optional[multiprocessing.Process]: The process object for the automations dispatcher, or None if it's not running in a new process.

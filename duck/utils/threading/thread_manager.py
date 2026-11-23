@@ -199,7 +199,7 @@ class WorkerThreadManager:
         num_workers: int,
         args_fn: Optional[Callable[[int], tuple]] = None,
         worker_name_fn: Optional[Callable[[int], str]] = None,
-        health_check_fn: Optional[Union[Callable[[threading.Thread], bool], HeartbeatHealthCheck]] = None,
+        health_check_fn: Optional[Union[Callable[[threading.Thread, int], bool], HeartbeatHealthCheck]] = None,
         restart_timeout: Union[int, float] = 5,
         enable_logs: bool = True,
         verbose_logs: bool = True,
@@ -223,7 +223,7 @@ class WorkerThreadManager:
                 Callable (idx) => str; worker thread name.
                 If not provided, a default name is used.
 
-            health_check_fn (Optional[Union[Callable[[threading.Thread], bool], HeartbeatHealthCheck]]):
+            health_check_fn (Optional[Union[Callable[[threading.Thread, int], bool], HeartbeatHealthCheck]]):
                 Callable (Thread) => bool: Function to check health; must return True if worker healthy, False otherwise. 
                 You can just supply `HeartbeatHealthCheck` object instead to use heartbeat health check.
                 If not provided, a default value of 5 seconds is used.
@@ -250,7 +250,7 @@ class WorkerThreadManager:
         """
         self.worker_fn = worker_fn
         self.num_workers = num_workers
-        self.args_fn = args_fn or (lambda idx: ())
+        self.args_fn = args_fn or (lambda _: ())
         self.worker_name_fn = worker_name_fn or (lambda idx: f"worker-{idx}")
         self.health_check_fn = health_check_fn
         self.restart_timeout = restart_timeout
@@ -265,7 +265,6 @@ class WorkerThreadManager:
         self.monitor_thread = None
         
         def worker_fn_wrapper(*args, **kwargs):
-            print(f"Starting worker thread {threading.current_thread().name} with args: {args}, kwargs: {kwargs}")
             self.worker_fn(*args, **kwargs)
         
         # Assign wrapper; will be called for starting child thread
@@ -394,8 +393,12 @@ class WorkerThreadManager:
             try:
                 for idx, t in enumerate(list(self.worker_threads)):
                     healthy = t.is_alive()
+                    unhealthy_msg = f"Detected dead worker thread {t.name}, restarting..."
 
                     if healthy and self.health_check_fn:
+                        # Thread is alive so the default unhealthy msg must explicitly say worker unhealthy
+                        unhealthy_msg = f"Detected unhealthy worker thread {t.name}, restarting..."
+
                         try:
                             healthy = self.health_check_fn(t, idx)
                         except HeartbeatUpdateNeverCalled as e:
@@ -426,6 +429,7 @@ class WorkerThreadManager:
 
                             if self.enable_logs:
                                 logger.log(f"Exception during health_check_fn: {e}", level=logger.WARNING)
+
                                 if self.verbose_logs:
                                     logger.log_exception(e)
 
@@ -438,11 +442,12 @@ class WorkerThreadManager:
                     # Thread is not healthy
                     if not healthy:
                         if self.enable_logs:
-                            logger.log(
-                                f"Detected unhealthy/dead worker {t.name}, restarting...",
-                                level=logger.WARNING,
-                            )
+                            logger.log(unhealthy_msg, level=logger.WARNING)
+
+                        # Restart the worker thread
                         self._restart_worker(idx)
+
+                        # Sleep for restart_timeout before checking again
                         time.sleep(self.restart_timeout)
                 
                 # Sleep a little

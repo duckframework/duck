@@ -17,7 +17,6 @@ import multiprocessing
 
 from functools import partial
 from typing import (
-    Any,
     Optional,
     Tuple,
     Coroutine,
@@ -26,28 +25,22 @@ from typing import (
     Dict,
     List,
 )
-from duck.http.core.handler import (
-    response_handler,
-    log_response,
-)
+
+from duck.logging import logger
+from duck.meta import Meta
+from duck.http.core.handler import response_handler
 from duck.settings import SETTINGS
 from duck.settings.loaded import SettingsLoaded
 from duck.exceptions.all import SettingsError
-from duck.logging import logger
-from duck.meta import Meta
-from duck.http.core.processor import (
-    AsyncRequestProcessor,
-    RequestProcessor,
-)
+from duck.app.base import BaseApp, AppConfig
+from duck.http.core.processor import (AsyncRequestProcessor, RequestProcessor)
 from duck.http.request import HttpRequest
-from duck.http.request_data import (
-    RawRequestData,
-    RequestData,
-)
+from duck.http.request_data import (RawRequestData, RequestData)
 from duck.utils.ssl import is_ssl_data
 from duck.utils.xsocket import (xsocket, ssl_xsocket, create_xsocket, ssl_wrap_socket)
 from duck.utils.xsocket.io import SocketIO, PayloadTooLargeError
-from duck.utils.multiprocessing.process_manager import WorkerProcessManager, HeartbeatHealthCheck
+from duck.utils.multiprocessing.process_manager import WorkerProcessManager
+from duck.utils.multiprocessing.process_manager import HeartbeatHealthCheck as ProcessHeartbeatHealthCheck
 from duck.utils.threading.thread_manager import WorkerThreadManager
 from duck.utils.threading.thread_manager import HeartbeatHealthCheck as ThreadHeartbeatHealthCheck
 from duck.utils.cloning import Clonable
@@ -60,27 +53,32 @@ CONNECTION_MODE = SETTINGS["CONNECTION_MODE"]
 SSL_HANDSHAKE_TIMEOUT = 0.3 # in seconds
 
 
-def call_request_handling_executor(task: Union[Callable, Coroutine]):
+def execute_request_handling_task(task: Union[Callable, Coroutine], name: Optional[str] = None):
     """
     This calls the request handling executor with the provided task (thread or coroutine) and the 
     request handling executor keyword arguments set in settings.py.
+
+    Args:
+        task (Union[Callable, Coroutine]): The task to execute. Can be a thread or coroutine.
+        name (Optional[str]): The name of the task. Defaults to None.
     """
-    SettingsLoaded.REQUEST_HANDLING_TASK_EXECUTOR.execute(task) # execute thread or coroutine.
+    SettingsLoaded.REQUEST_HANDLING_TASK_EXECUTOR.execute(task, name=name) # execute thread or coroutine.
 
 
 def start_server_loop_in_worker(
-    sock: xsocket,
-    app_config: Any, # type: ignore
+    raw_socket: socket.socket,
+    app_config: AppConfig, # type: ignore
     idx: int,
-    healthcheck_obj: HeartbeatHealthCheck | ThreadHeartbeatHealthCheck,
+    healthcheck_obj: ProcessHeartbeatHealthCheck | ThreadHeartbeatHealthCheck,
     restart_background_workers: bool = True,
+    in_new_process: bool = False,
 ):
     """
     Starts server loop in a worker.
     
     Args:
-        sock (xsocket):
-            The socket object to use for the server.
+        raw_socket (socket.socket):
+            The raw socket object to use for the server.
 
         app_config (Any):
             The application configuration object.
@@ -94,14 +92,16 @@ def start_server_loop_in_worker(
         restart_background_workers (bool):
             These are background threads that are used by the app. Defaults to True and 
             may only need to be restarted in new processes.
+        
+        in_new_process (bool):
+            Whether this is running in a new process. Defaults to False.
     """
     # NOTE: This is run in new thread everytime it's called by worker thread manager
     from duck.app import App
-    from duck.app.base import AppConfig
-    from duck.app.background import start_task_managers
-
-    app_config: AppConfig = app_config
-
+    
+    # Create compatible xsocket
+    sock = xsocket(raw_socket=raw_socket)
+    
     # Create a duplicate of the app with the same configuration but with no checks, no logs, and skip setup.
     duplicate = App(
         *app_config.init_args,
@@ -117,6 +117,10 @@ def start_server_loop_in_worker(
             "one_instance": False,  # Allow multiple instances of the app in worker processes/threads
         },
     )
+
+    # Manually redo setup for the duplicate app since we skipped setup in the constructor.
+    if in_new_process:
+        duplicate.setup(skip_original_setup=False)  # Run setup in new process to ensure proper initialization
     
     if restart_background_workers:
         # Restart background workers
@@ -126,10 +130,13 @@ def start_server_loop_in_worker(
 
     # Start IPC handler for inter-process communication
     duplicate.server.start_ipc_handler(in_new_thread=True)
+
+    # Update server state to running so that the server loop can start
+    duplicate.server.running = True
     
     # Now start server loop
     duplicate.server.start_server_loop(interval_fn=lambda: healthcheck_obj.update_heartbeat(idx))
-            
+
 
 class BaseServer(Clonable):
     """
@@ -151,7 +158,7 @@ class BaseServer(Clonable):
     def __init__(
         self,
         addr: Tuple[str, int],
-        application: Union["App", "MicroApp"],
+        application: BaseApp,
         domain: Optional[str] = None,
         uses_ipv6: bool = False,
         enable_ssl: bool = False,
@@ -169,7 +176,7 @@ class BaseServer(Clonable):
             addr (Tuple[str, int]):
                 Tuple of address and port.
 
-            application (Union[App, MicroApp]):
+            application (BaseApp):
                 The application that is using this server. Can be either duck main app or micro app.
 
             domain (Optional[str]):
@@ -217,7 +224,7 @@ class BaseServer(Clonable):
         assert isinstance(application, (App, MicroApp)), f"Argument application should be an instance of App or MicroApp, not {type(application)}."
         assert ssl_params is None or isinstance(ssl_params, dict), f"Argument ssl_params should be an instance of dictionary, not {type(ssl_params)}."
         assert not workers or workers >= 1, "Workers argument must be a valid integer from 0 and above."
-        
+
         # Create some socket object
         self.__sock = None
 
@@ -394,7 +401,7 @@ class BaseServer(Clonable):
             
             # Get the key and certificate files from the SSL parameters
             keyfile = self.ssl_params.get("keyfile")
-            certfile = self.ssl_params.get("certfile")
+            certfile = self.ssl_params.get("certfile", "")
     
             # Load the new certificate and key files into the existing SSL context
             self._ssl_context.load_cert_chain(certfile=certfile, keyfile=keyfile)
@@ -451,19 +458,19 @@ class BaseServer(Clonable):
         
         # Terminate worker processes
         if self.worker_process_manager:
-            self.worker_process_manager.stop(graceful=True, wait=wait, no_logging=not log_to_console) # Terminate process manager for real
+            self.worker_process_manager.stop(graceful=True, wait=wait, no_logging=not log_to_console)
             
         # Terminate worker threads
         if self.worker_thread_manager:
-            self.worker_thread_manager.stop(wait=wait, no_logging=not log_to_console) # Terminate threads manager for real
-        
-        if log_to_console: # log message indicating server stopped.
+            self.worker_thread_manager.stop(wait=wait, no_logging=not log_to_console)
+            
+        if log_to_console:
             logger.log(
                 f"{bold_start}Duck server stopped!{bold_end}",
                 level=logger.INFO,
                 custom_color=logger.Fore.MAGENTA,
             )
-            
+             
     def start_server(self, on_server_start_fn: Optional[Callable] = None):
         """
         Starts the `HTTP(S)` server and begins handling requests.
@@ -523,7 +530,7 @@ class BaseServer(Clonable):
             on_server_start_fn()
         
         # Start server loop
-        if not self.workers:
+        if not self.workers or self.workers == 0:
             if not SETTINGS['DEBUG']:
                 if not self.no_logs:
                     logger.log(
@@ -535,18 +542,28 @@ class BaseServer(Clonable):
             # Start server loop in main process
             self.start_server_loop()
             
-        elif self.workers == 1 or self.force_worker_processes:
+        elif self.workers >= 1 and self.force_worker_processes:
             if self.force_worker_processes:
                 if not self.no_logs:
                     logger.log("Using worker processes but synchronization between processes is not guaranteed", level=logger.WARNING)
                     
             # Create heartbeat health check object
-            healthcheck_obj = HeartbeatHealthCheck(heartbeat_timeout=SETTINGS['SERVER_POLL'] + 3)
+            healthcheck_obj = ProcessHeartbeatHealthCheck(heartbeat_timeout=SETTINGS['SERVER_POLL'] + 3, max_processes=self.workers)
+
+            # Build args function for worker processes
+            args_fn = lambda idx: (
+                self.sock.raw_socket,
+                self.application.to_config(),
+                idx,
+                healthcheck_obj,
+                True, # restart_background_workers
+                True, # in_new_process
+            )
             
             # Assign worker process manager
             self.worker_process_manager = WorkerProcessManager(
                 worker_fn=start_server_loop_in_worker,
-                args_fn=lambda idx: (self.sock, self.application.to_config(), idx, healthcheck_obj),
+                args_fn=args_fn,
                 num_workers=self.workers,
                 worker_name_fn=lambda idx: f"duck-worker-{idx}",
                 health_check_fn=healthcheck_obj,
@@ -569,12 +586,22 @@ class BaseServer(Clonable):
             
             # Create heartbeat health check object
             healthcheck_obj = ThreadHeartbeatHealthCheck(heartbeat_timeout=SETTINGS['SERVER_POLL'] + 3)
-            
+
+            # Build args function for worker processes
+            args_fn = lambda idx: (
+                self.sock.raw_socket,
+                self.application.to_config(),
+                idx,
+                healthcheck_obj,
+                True, # restart_background_workers
+                False, # in_new_process
+            )
+
             # Assign worker thread manager
             self.worker_thread_manager = WorkerThreadManager(
                 worker_fn=start_server_loop_in_worker,
                 num_workers=self.workers,
-                args_fn=lambda idx: (self.sock, self.application.to_config(), idx, healthcheck_obj),
+                args_fn=args_fn,
                 worker_name_fn=lambda idx: f"duck-worker-{idx}",
                 health_check_fn=healthcheck_obj,
                 restart_timeout=2,
@@ -611,7 +638,7 @@ class BaseServer(Clonable):
                 server = self.sock
                 
                 # Wait until the server socket is ready (timeout = 1s)
-                ready, _, _ = select.select([server.raw_socket], [], [], SETTINGS['SERVER_POLL'])
+                ready, _, _ = select.select([server], [], [], SETTINGS['SERVER_POLL']) # type: ignore
                 
                 if server in ready:
                     sock = self.accept_and_handle()
@@ -638,7 +665,7 @@ class BaseServer(Clonable):
     
     def accept_and_handle(self) -> xsocket:
         """
-        Accepts and handle IPV4/IPV6 connection.
+        Accepts and handles IPV4/IPV6 connection.
         
         Returns:
             xsocket: The client socket instance.
@@ -656,7 +683,7 @@ class BaseServer(Clonable):
         # Set the IP & Port
         ip, port = addr
         
-        async def async_task(sock):
+        async def create_async_task(sock: xsocket):
             """
             Async way of handling the connection.
             """
@@ -703,10 +730,12 @@ class BaseServer(Clonable):
                 # Close client socket if not closed
                 SocketIO.close(sock, ignore_xsocket_error=True)
                 
-        def thread_task(sock):
+        def create_thread_task(sock: xsocket):
             """
             Sync way of handling the connection.
             """
+            sock = sock
+
             sock.setblocking(True)
             
             try:
@@ -750,13 +779,19 @@ class BaseServer(Clonable):
         
         # Decide how to handle the connection.
         if async_handling:
-            async_task = async_task(sock)
-            call_request_handling_executor(async_task)
+            # Create an async task to handle the connection
+            async_task = create_async_task(sock)
+
+            # Execute the async task using the request handling executor
+            execute_request_handling_task(async_task, name=f"client-{ip}@{port}")
+
         else:
-            thread_task = partial(thread_task, sock)
-            thread_task.name = f"client-{ip}@{port}"
-            call_request_handling_executor(thread_task)
-        
+            # Create a thread task to handle the connection
+            thread_task = partial(create_thread_task, sock)
+            
+            # Execute the thread task using the request handling executor
+            execute_request_handling_task(thread_task, name=f"client-{ip}@{port}")
+            
         # Finally return the client socket
         return sock
         
@@ -764,8 +799,8 @@ class BaseServer(Clonable):
         self,
         sock: xsocket,
         addr: Tuple[str, int],
-        flowinfo: Optional = None,
-        scopeid: Optional = None,
+        flowinfo: Optional[int] = None,
+        scopeid: Optional[int] = None,
         return_data_only: bool = False,
     ) -> Optional[bytes]:
         """
@@ -774,8 +809,8 @@ class BaseServer(Clonable):
         Args:
             sock (xsocket): The client socket object.
             addr (Tuple[str, int]): Client ip address and port.
-            flowinfo (Optional): Flow info if IPv6.
-            scopeid (Optional): Scope id if IPv6.
+            flowinfo (Optional[int]): Flow info if IPv6.
+            scopeid (Optional[int]): Scope id if IPv6.
             return_data_only (bool): Whether to only return request data only.
                 This may return None if an error happend somehow.
         """
@@ -1178,20 +1213,16 @@ class BaseMicroServer(BaseServer):
     
     This class is the base definition of a micro application server.
     """
-    
-    def set_microapp(self, microapp):
-        """
-        Sets the target micro application for this server instance.
-        """
+
+    def __init__(self, *args, **kwargs):
         from duck.app.microapp import MicroApp
 
-        if not isinstance(microapp, MicroApp):
-            raise ValueError(f"MicroApp instance expected, received {type(microapp)} instead.")
-        
-        # Set the micro application instance
-        self.microapp = microapp
-        self.no_logs = self.microapp.no_logs
-    
+        # Super initialize
+        super().__init__(*args, **kwargs)
+
+        # Assign right type for pylance and other type checkers
+        self.application: MicroApp
+
     def handle_request_data(
         self,
         sock: xsocket,
@@ -1220,7 +1251,7 @@ class BaseMicroServer(BaseServer):
             request = request_class(
                 client_socket=sock,
                 client_address=addr,
-            ) # Create an http request instance.
+            ) # Create an HTTP request instance.
             
             # Parse request data to create a request object.
             request.parse(request_data)
@@ -1228,7 +1259,7 @@ class BaseMicroServer(BaseServer):
             # Process the request and obtain the http response by
             # parsing the request and the predefined request processor.
             # This method also finalizes response by default.
-            response = self.microapp._view(
+            response = self.application._view(
                 request,
                 RequestProcessor(request),
             )
@@ -1241,7 +1272,7 @@ class BaseMicroServer(BaseServer):
                 response,
                 sock=request.client_socket, # type: ignore
                 request=request,
-                disable_logging=self.microapp.no_logs,
+                disable_logging=self.no_logs,
             )
 
         except Exception as e:
@@ -1257,7 +1288,7 @@ class BaseMicroServer(BaseServer):
                 request=request,
             )
             
-            if not self.microapp.no_logs:
+            if not self.no_logs:
                 # If logs are not disabled for the micro application, log error immediately
                 logger.log_exception(e)
         
@@ -1297,7 +1328,7 @@ class BaseMicroServer(BaseServer):
             # Process the request and obtain the http response by
             # parsing the request and the predefined request processor.
             # This method also finalizes response by default.
-            response = await self.microapp._async_view(
+            response = await self.application._async_view(
                 request,
                 AsyncRequestProcessor(request),
             )
@@ -1310,7 +1341,7 @@ class BaseMicroServer(BaseServer):
                 response,
                 sock=request.client_socket, # type: ignore
                 request=request,
-                disable_logging=self.microapp.no_logs,
+                disable_logging=self.no_logs,
             )
 
         except Exception as e:
@@ -1326,7 +1357,7 @@ class BaseMicroServer(BaseServer):
                 request=request,
             )
             
-            if not self.microapp.no_logs:
+            if not self.no_logs:
                 # If logs are not disabled for the micro application, log error immediately
                 logger.log_exception(e)
 

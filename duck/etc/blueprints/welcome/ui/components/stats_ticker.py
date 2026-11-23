@@ -60,9 +60,13 @@ class StatsTicker(InnerComponent):
         """
         return Container(
             klass="wc-stat-item",
-            inner_html=(
-                f'<span class="wc-stat-num" data-target="{value}" data-suffix="{suffix}">'
-                f'0{suffix}</span>'
-                f'<span class="wc-stat-label">{label}</span>'
-            ),
+            children=[
+                Container(
+                    element="span",
+                    klass="wc-stat-num",
+                    text=f"0{suffix}",
+                    props={"data-target": value, "data-suffix": suffix},
+                ),
+                Container(element="span", klass="wc-stat-label", text=label),
+            ],
         )

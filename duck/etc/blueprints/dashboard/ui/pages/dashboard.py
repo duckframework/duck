@@ -11,8 +11,6 @@ from datetime import datetime, timezone
 
 from duck.html.components.page import Page
 from duck.html.components.container import Container
-from duck.html.components.button import Button
-from duck.html.components.style import Style
 from duck.shortcuts import static
 
 from ...services import get_full_snapshot

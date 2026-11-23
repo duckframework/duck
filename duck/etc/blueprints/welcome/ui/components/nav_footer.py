@@ -8,6 +8,9 @@ dashboard when one is registered.
 from duck.html.components import InnerComponent
 from duck.html.components.container import Container
 
+from .config import CONTRIBUTE_URL, DOCS_URL, SITE_URL
+from .icons import build_icon
+
 
 def resolve_dashboard_url() -> str | None:
     """
@@ -19,6 +22,41 @@ def resolve_dashboard_url() -> str | None:
     """
     from duck.shortcuts import resolve
     return resolve("duck-dashboard.index", fallback_url="") or None
+
+
+def build_link(
+    klass: str,
+    label: str,
+    url: str,
+    external: bool = True,
+    icon: str | None = None,
+) -> Container:
+    """
+    Returns a link component.
+
+    Args:
+        klass: CSS class for the link.
+        label: Link text.
+        url: Link destination.
+        external: Whether to open the link in a new tab.
+        icon: Optional icon name shown after the label.
+
+    Returns:
+        A Container rendered as an anchor element.
+    """
+    props = {"href": url}
+
+    # Open external links in a new tab
+    if external:
+        props.update({"target": "_blank", "rel": "noopener noreferrer"})
+
+    # Build label and optional icon
+    children = [Container(element="span", text=label)]
+
+    if icon:
+        children.append(build_icon(icon, size=11))
+
+    return Container(element="a", klass=klass, props=props, children=children)
 
 
 class NavBar(InnerComponent):
@@ -66,11 +104,14 @@ class NavBar(InnerComponent):
             element="a",
             klass="wc-nav-brand",
             props={
-                "href": "https://duckframework.com",
+                "href": SITE_URL,
                 "target": "_blank",
                 "rel": "noopener noreferrer",
             },
-            inner_html='<span class="wc-nav-dot"></span> Duck Framework',
+            children=[
+                Container(element="span", klass="wc-nav-dot"),
+                Container(element="span", text="Duck Framework"),
+            ],
         )
 
     def build_links(self) -> Container:
@@ -82,31 +123,26 @@ class NavBar(InnerComponent):
             A Container holding the navigation link anchors.
         """
         links = [
-            ("Docs", "https://docs.duckframework.com"),
-            ("Site", "https://duckframework.com"),
-            ("Contribute", "https://duckframework.com/contribute"),
+            build_link("wc-nav-link", "Docs", DOCS_URL),
+            build_link("wc-nav-link", "Site", SITE_URL),
+            build_link("wc-nav-link", "Contribute", CONTRIBUTE_URL),
         ]
-        
-        links_html = "".join(
-            f'<a class="wc-nav-link" href="{url}" target="_blank" '
-            f'rel="noopener noreferrer">{label}</a>'
-            for label, url in links
-        )
 
         # Append a highlighted dashboard link when one is registered
         dashboard_url = resolve_dashboard_url()
-        
+
         if dashboard_url:
-            links_html += (
-                f'<a class="wc-nav-link wc-nav-link-cta" href="{dashboard_url}">'
-                f'Dashboard {self.arrow_icon()}</a>'
+            links.append(
+                build_link(
+                    "wc-nav-link wc-nav-link-cta",
+                    "Dashboard",
+                    dashboard_url,
+                    external=False,
+                    icon="arrow_right",
+                )
             )
 
-        return Container(
-            id="wc-nav-links",
-            klass="wc-nav-links",
-            inner_html=links_html,
-        )
+        return Container(id="wc-nav-links", klass="wc-nav-links", children=links)
 
     def build_burger(self) -> Container:
         """
@@ -130,11 +166,7 @@ class NavBar(InnerComponent):
                 "type": "button",
                 "style": "touch-action:manipulation;-webkit-tap-highlight-color:transparent;",
             },
-            inner_html=(
-                '<span class="wc-burger-bar"></span>'
-                '<span class="wc-burger-bar"></span>'
-                '<span class="wc-burger-bar"></span>'
-            ),
+            children=[Container(element="span", klass="wc-burger-bar") for _ in range(3)],
         )
 
     def build_toggle_script(self) -> Container:
@@ -169,21 +201,6 @@ class NavBar(InnerComponent):
                 "});"
                 "})();"
             ),
-        )
-
-    def arrow_icon(self) -> str:
-        """
-        Returns an inline SVG arrow-right icon for the dashboard link.
-
-        Returns:
-            SVG string.
-        """
-        return (
-            '<svg width="11" height="11" viewBox="0 0 13 13" fill="none" '
-            'xmlns="http://www.w3.org/2000/svg" style="flex-shrink:0;">'
-            '<path d="M2.5 6.5h8M7 3l3.5 3.5L7 10" stroke="currentColor" '
-            'stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>'
-            '</svg>'
         )
 
 
@@ -227,10 +244,10 @@ class Footer(InnerComponent):
         """
         return Container(
             klass="wc-footer-brand",
-            inner_html=(
-                '<span class="wc-nav-dot"></span> '
-                'Duck Framework &nbsp;·&nbsp; Built with Python'
-            ),
+            children=[
+                Container(element="span", klass="wc-nav-dot"),
+                Container(element="span", text="Duck Framework\u00a0·\u00a0Built with Python"),
+            ],
         )
 
     def build_links(self) -> Container:
@@ -242,22 +259,15 @@ class Footer(InnerComponent):
             A Container holding the footer link anchors.
         """
         links = [
-            ("Official Site", "https://duckframework.com"),
-            ("Documentation", "https://docs.duckframework.com"),
-            ("Contribute", "https://duckframework.com/contribute"),
+            build_link("wc-footer-link", "Official Site", SITE_URL),
+            build_link("wc-footer-link", "Documentation", DOCS_URL),
+            build_link("wc-footer-link", "Contribute", CONTRIBUTE_URL),
         ]
-        
-        links_html = "".join(
-            f'<a class="wc-footer-link" href="{url}" target="_blank" '
-            f'rel="noopener noreferrer">{label}</a>'
-            for label, url in links
-        )
 
         # Append the dashboard link when one is registered
         dashboard_url = resolve_dashboard_url()
-        
+
         if dashboard_url:
-            links_html += f'<a class="wc-footer-link" href="{dashboard_url}">Dashboard</a>'
-        
-        # Return the final container
-        return Container(klass="wc-footer-links", inner_html=links_html)
+            links.append(build_link("wc-footer-link", "Dashboard", dashboard_url, external=False))
+
+        return Container(klass="wc-footer-links", children=links)

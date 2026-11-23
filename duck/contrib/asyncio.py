@@ -29,10 +29,15 @@ def run_on_available_loop(
     `SyncFuture`. 
 
     Args:
-        coro (Coroutine): The coroutine to schedule for execution.
-        id (Optional[str]): The asyncio loop manager ID.
-        return_sync_future (bool): If True, wraps the result in a `SyncFuture` to allow blocking 
-                                   operations in synchronous contexts.
+        coro (Coroutine):
+            The coroutine to schedule for execution.
+
+        id (Optional[str]):
+            The asyncio loop manager ID.
+
+        return_sync_future (bool):
+            If True, wraps the result in a `SyncFuture` to allow blocking 
+            operations in synchronous contexts.
 
     Returns:
         Union[SyncFuture, asyncio.Future]: 
@@ -57,14 +62,21 @@ def run_on_available_loop(
         if return_sync_future:
             # Wrap the result in a SyncFuture for blocking use
             sync_future = SyncFuture()
+
             def _transfer_result(fut: asyncio.Future):
                 try:
                     result = fut.result()
                     sync_future.set_result(result)
                 except Exception as e:
                     sync_future.set_exception(e)
+
+            # Add a callback to transfer the result or exception to the SyncFuture
             future.add_done_callback(_transfer_result)
+
+            # Return the SyncFuture for blocking use
             return sync_future
+
+        # Return the asyncio.Future for non-blocking use
         return future
     else:
         raise RuntimeError("Event loop is None or not running.")

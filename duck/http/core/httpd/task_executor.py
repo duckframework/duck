@@ -6,6 +6,7 @@ import asyncio
 import concurrent.futures
 
 from typing import (
+    Optional,
     Union,
     Callable,
     Coroutine,
@@ -41,7 +42,7 @@ class RequestHandlingExecutor:
         try:
             # Raises if the task failed
             future.result()
-
+            
         except Exception as e:
             error_msg = f"Request handling task error: {e}"
             
@@ -56,15 +57,19 @@ class RequestHandlingExecutor:
             if SETTINGS['DEBUG']:
                 logger.log_exception(e)
                 
-    def execute(self, task: Union[Callable, Coroutine]):
+    def execute(self, task: Union[Callable, Coroutine], name: Optional[str] = None):
         """
         Public interface to execute a task. It routes the task to either
         the async task queue or the thread pool, depending on its type.
 
         Args:
-            task (Callable or Coroutine): The task to run.
+            task (Callable or Coroutine):
+                The task to run.
                 - If async, it's queued to run in event loop.
                 - If sync, it's submitted to the thread pool.
+
+            name (Optional[str]):
+                Optional name for the task, useful for logging and debugging.
         """
         if iscoroutine(task):
             # Schedule coroutine in the asyncio loop from another thread
@@ -97,5 +102,8 @@ class RequestHandlingExecutor:
             future = threadpool_manager.submit_task(task, task_type="request-handling-task")
             
         # Attach name and callback for error handling
-        future.name = getattr(task, 'name', repr(task))
+        if name:
+            future.name = name
+            
+        # Add a callback to handle completion or failure of the task
         future.add_done_callback(self.on_task_complete)
