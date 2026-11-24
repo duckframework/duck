@@ -17,14 +17,13 @@ from typing import (
     Optional,
     Any,
     Union,
-    Awaitable,
     Callable,
     Dict,
 )
 from collections.abc import Iterable
 from functools import lru_cache
 
-from duck import template as _template
+from duck.template import environment as template_environment
 from duck.http.request import HttpRequest
 from duck.http.response import (
     BaseResponse,
@@ -44,10 +43,7 @@ from duck.utils.path import (
 )
 from duck.utils.urlcrack import URL
 from duck.contrib.responses import make_response
-from duck.contrib.sync import (
-  sync_to_async,
-  convert_to_sync_if_needed,
-)
+from duck.contrib.sync import ensure_async, ensure_sync
 from duck.contrib.websockets import WebSocketView
 from duck.settings import SETTINGS
 from duck.exceptions.all import (
@@ -207,7 +203,7 @@ def static_filepath(relative_filepath: str, blueprint: Optional[Blueprint] = Non
     
     if SETTINGS['DEBUG']:
         if blueprint:
-            if not blueprint_static_dir_is_absolute:
+            if not blueprint.static_dir_is_absolute:
                 file = joinpaths(blueprint.root_directory, blueprint.static_dir, relative_filepath)
             else:
                 file = joinpaths(blueprint.static_dir, relative_filepath)
@@ -220,6 +216,7 @@ def static_filepath(relative_filepath: str, blueprint: Optional[Blueprint] = Non
             
             # Choose target static directory and return the final filepath
             target_static_dir = global_static_dirs[0]
+
             return joinpaths(target_static_dir, relative_filepath)
             
     else:
@@ -250,7 +247,9 @@ def static_filepath(relative_filepath: str, blueprint: Optional[Blueprint] = Non
                 blueprint.name,
                 blueprint_stripped_staticdir,
             )
+
             return joinpaths(target_static_dir, relative_filepath)
+        
         else:
             return joinpaths(target_static_dir, relative_filepath)
 
@@ -298,7 +297,7 @@ def jinja2_render(
         request=request,
         template=template,
         context=context,
-        engine=_template.environment.default_jinja2_engine(),
+        engine=template_environment.default_jinja2_engine(),
         status_code=status_code,
         **kw,
     )
@@ -330,7 +329,7 @@ def django_render(
         request=request,
         template=template,
         context=context,
-        engine=_template.environment.default_django_engine(),
+        engine=template_environment.default_django_engine(),
         status_code=status_code,
         **kw,
     )
@@ -487,7 +486,7 @@ def merge(
     base_response.content_obj = take_response.content_obj
     
     # Add all content headers from take_response to base response
-    base_response.set_content_headers(force_set=True)
+    base_response.set_content_type_header()
     
     if merge_headers:
         base_response.header_obj.headers.update(take_response.header_obj.headers)
@@ -511,10 +510,9 @@ def content_replace(
         new_content_filepath (str): Filepath to the content, Defaults to "use_existing" to use the already set filepath.
     """
     assert not isinstance(response, StreamingHttpResponse), "Streaming HTTP response not supported, use `streaming_content_replace` instead."
-    assert isinstance(new_data, str) or isinstance(
-        new_data, bytes
-    ), "Only string or bytes allowed for new_data"
+    assert isinstance(new_data, str) or isinstance(new_data, bytes), "Only string or bytes allowed for new_data"
 
+    # Encode new_data to bytes if it's a string
     new_data = new_data.encode("utf-8") if isinstance(new_data, str) else new_data
     
     if not new_content_type:
@@ -531,19 +529,18 @@ def content_replace(
 
     if new_content_filepath == "use_existing":
         new_content_filepath = response.content_obj.filepath
+
+    # Replace content in response
     response.content_obj.set_content(new_data, new_content_filepath, new_content_type)
 
     # Update content type header
     response.set_content_type_header()
 
+    # Update content length header
     return response
 
 
-def streaming_content_replace(
-    response: StreamingHttpResponse,
-    stream: Union[Callable, Iterable[bytes]],
-    chunk_size: int = 2 * 1024 * 1024,
-) -> None:
+def streaming_content_replace(response: StreamingHttpResponse, stream: Union[Callable, Iterable[bytes]], chunk_size: int = 2 * 1024 * 1024) -> None:
     """
     Replaces response content with new content.
 
@@ -559,7 +556,7 @@ def streaming_content_replace(
     
     assert isinstance(response, StreamingHttpResponse), "Normal HTTP response not supported, use `content_replace` instead."
     
-    def iter_content_original() -> Iterable[bytes]:
+    def iter_content_original() -> Iterable[bytes | str]:
         """
         Returns an iterable (like an asynchronous generator) over the response content.
     
@@ -581,7 +578,7 @@ def streaming_content_replace(
         # Return the content provider.
         return content
         
-    async def async_iter_content_original() -> Awaitable[Iterable[bytes]]:
+    async def async_iter_content_original() -> Iterable[bytes | str]:
         """
         Coroutine which returns an iterable (like an asynchronous generator) over the response content.
     
@@ -631,21 +628,22 @@ def streaming_content_replace(
     response.async_iter_content = async_iter_content_original
             
 
-def replace_response(
-  old_response: HttpResponse,
-  new_response: HttpResponse,
-  full_replacement: bool = True,
-) -> HttpResponse:
+def replace_response(old_response: HttpResponse, new_response: HttpResponse, full_replacement: bool = True) -> HttpResponse:
     """
     Replaces/transforms the old response into a new response object (inplace).
     
     Args:
-        old_response (HttpResponse): The response you want to apply modifications to.
-        new_response (HttpResponse): The base response you want to get values or reference data from.
-        full_replacement (bool): Whether to completely alter the old response into identical response with the new response (defaults to True).
-          As the name suggests, this replaces all attributes of old with new ones and even the response type will become the same as the new one's.
-          If set to False, the old response will keep its attributes but status, headers & content will change.
-          This might not work if responses includes unmatching `__slots__` attributes.
+        old_response (HttpResponse):
+            The response you want to apply modifications to.
+
+        new_response (HttpResponse):
+            The base response you want to get values or reference data from.
+
+        full_replacement (bool):
+            Whether to completely alter the old response into identical response with the new response (defaults to True).
+            As the name suggests, this replaces all attributes of old with new ones and even the response type will become the same as the new one's.
+            If set to False, the old response will keep its attributes but status, headers & content will change.
+            This might not work if responses includes unmatching `__slots__` attributes.
           
     Returns:
         HttpResponse: The old response but transformed or combined with new response
@@ -654,7 +652,7 @@ def replace_response(
     if isinstance(old_response, StreamingHttpResponse):
         # Stream might need to be closed first.
         if hasattr(old_response, "stream") and hasattr(old_response.stream, "close"):
-          convert_to_sync_if_needed(old_response.stream.close)() # close stream before replacing response
+          ensure_sync(old_response.stream.close)() # close stream before replacing response
           
     if full_replacement:
       # A little hack to alter response inplace.

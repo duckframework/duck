@@ -13,7 +13,7 @@ from duck.backend.django.utils import (
     django_to_duck_request,
     duck_to_django_response,
 )
-from duck.contrib.sync import convert_to_sync_if_needed
+from duck.contrib.sync import ensure_async
 from duck.contrib.websockets import WebSocketView, View
 from duck.exceptions.all import RouteNotFoundError, ExpectingNoResponse
 from duck.routes import RouteRegistry
@@ -107,10 +107,10 @@ def _duck_django_view(
                 
             else:
                 # Convert the run method to sync if not.
-                run = convert_to_sync_if_needed(view.run)
+                run = ensure_async(view.run)
                 duck_response = run()
         else:
-            view_callable = convert_to_sync_if_needed(view_callable)
+            view_callable = ensure_async(view_callable)
             duck_response = view_callable(request=duck_request, **view_kwargs)
                 
     except RouteNotFoundError:

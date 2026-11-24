@@ -39,7 +39,7 @@ class WelcomePage(Page):
             "Duck Framework is installed and ready. Explore the docs, "
             "browse components, and start building your reactive Python web app."
         )
-        self.set_favicon("/static/favicon.ico")
+        self.set_favicon("/favicon.ico", icon_type="image/x-icon")
         self.set_accessibility(lang="en")
 
         # Inject welcome stylesheet

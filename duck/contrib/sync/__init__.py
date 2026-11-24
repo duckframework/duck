@@ -10,10 +10,7 @@ from typing import Callable
 from functools import lru_cache
 from asyncio import iscoroutine
 from inspect import iscoroutinefunction
-from asgiref.sync import (
-    async_to_sync as _async_to_sync,
-    AsyncToSync,
-)
+from asgiref.sync import (async_to_sync as _async_to_sync, AsyncToSync)
 
 from duck.contrib.sync.smart_async import (
     sync_to_async,
@@ -27,10 +24,8 @@ __all__ = [
     "iscoroutinefunction",
     "sync_to_async",
     "async_to_sync",
-    "ensure_async",
-    "convert_to_sync_if_needed",
-    "ensure_async",
     "ensure_sync",
+    "ensure_async",
     "transaction_context",
     "disable_transaction_context",
 ]
@@ -71,7 +66,7 @@ def ensure_async(func: Callable) -> Callable:
     return func
 
 
-def convert_to_sync_if_needed(func: Callable) -> Callable:
+def ensure_sync(func: Callable) -> Callable:
     """
     Automatically converts a coroutine function to synchronous if it's asynchronous,
     or returns it unchanged if it's already a non-coroutine function.
@@ -85,8 +80,3 @@ def convert_to_sync_if_needed(func: Callable) -> Callable:
     if not iscoroutinefunction(func) or isinstance(func, AsyncToSync):
         return func
     return async_to_sync(func)
-
-
-# Helper aliases
-ensure_async = ensure_async
-ensure_sync = convert_to_sync_if_needed

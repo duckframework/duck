@@ -461,7 +461,7 @@ class Page(InnerComponent):
             event_handler,
             sync_targets,
         )
-            
+        
         # Flag event bindings changed.
         self._event_bindings_changed = True
         
@@ -497,8 +497,10 @@ class Page(InnerComponent):
         Returns the event info in form: (event_handler, update_targets).
         """
         event_info = self._document_event_bindings.get(event, None)
+
         if not event_info:
             raise UnknownEventError(f"Event `{event}` is not bound to the page's document: {self}.")
+        
         return event_info
         
     def on_create(self):
