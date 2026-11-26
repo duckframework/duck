@@ -171,7 +171,7 @@ async def ws_request_file(
     ws: LivelyWebSocketView,
     *,
     allowed_mimes: Optional[List[str]] = None,
-    on_progress: Optional[Callable[[int], None]] = None,
+    on_progress: Optional[Callable] = None,
     timeout: float = DEFAULT_FILE_TIMEOUT,
     total_timeout = DEFAULT_TOTAL_FILE_TIMEOUT,
 ) -> BaseFileUpload:

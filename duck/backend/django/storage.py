@@ -12,6 +12,8 @@ from django.core.files.storage import Storage
 from django.utils.deconstruct import deconstructible
 
 from duck.contrib.storage.backends import StorageBackend
+from duck.contrib.storage.backends.local import LocalStorage
+from duck.settings import SETTINGS
 from duck.settings.loaded import get_storage_backend
 
 
@@ -27,6 +29,7 @@ class DuckStorage(Storage):
     def __init__(
         self,
         backend_key: str,
+        base_url: str = SETTINGS["MEDIA_URL"],
         file_overwrite: bool = True,
     ) -> None:
         """
@@ -34,12 +37,17 @@ class DuckStorage(Storage):
 
         Args:
             backend_key: Key of the Duck to use, defined in STORAGE_BACKENDS in Duck settings e.g., `staticfiles`,  `mediafiles`, `default`, etc.
+            base_url: Base URL for the backend.
             file_overwrite: Reuse the requested name instead of adding a random suffix.
         """
         self.backend: StorageBackend = get_storage_backend(backend_key) # type: ignore
         self.file_overwrite = file_overwrite
         self.backend_key = backend_key
 
+        # Update the base url for storage backend if local
+        if isinstance(self.backend, LocalStorage):
+            self.backend.base_url = LocalStorage.normalize_base_url(base_url)
+            
     def get_available_name(self, name: str, max_length: int | None = None) -> str:
         """
         Returns the key to save under.
@@ -94,6 +102,7 @@ class DuckStorage(Storage):
         # Pass bytes so Duck never mistakes content.name for a real source path
         stored = self.backend.save_as(content.read(), name)
 
+        # Return the key that Duck stored the file under
         return stored.key
 
     def delete(self, name: str) -> None:

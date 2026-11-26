@@ -3,12 +3,12 @@ Duck auth helpers — login, logout, and authenticate.
 
 Supports two backends:
 
-- ``"session"``: stores user identity in ``request.SESSION`` (default).
-- ``"jwt"``: reads/writes identity from ``request.JWT``.
+- `"session"`: stores user identity in `request.SESSION` (default).
+- `"jwt"`: reads/writes identity from `request.JWT`.
 
 Usage:
 
-```python
+``python
 from duck.contrib.auth import login, logout, authenticate
 from duck.contrib.auth.exceptions import AuthenticationError
 
@@ -29,19 +29,22 @@ except AuthenticationError:
     
 if user:
     await async_login(request, user)
-```
+``
 
 Notes:
-- These helpers only support Django models via ``get_user_model()``.
-- Set a process-wide default backend with ``set_default_auth_backend()``.
+- These helpers only support Django models via `get_user_model()`.
+- Set a process-wide default backend with `set_default_auth_backend()`.
 """
 
 from typing import Any
 
+from duck.http.request import HttpRequest
 from duck.contrib.sync import ensure_async
 from duck.contrib.jwt import JWTInvalid, JWTExpired
 from duck.contrib.auth.exceptions import AuthenticationError
+
 from django.contrib.auth import get_user_model
+from django.core.exceptions import FieldDoesNotExist
 from django.contrib.auth.hashers import check_password as django_check_password
 
 
@@ -67,7 +70,7 @@ def get_user_id(request, backend: str | None = None):
     if backend == "jwt":
         try:
             return request.JWT.get(USER_ID_KEY, None)
-        except (JWTInvalid, JWTExpiredError):
+        except (JWTInvalid, JWTExpired):
             # JWT expired or token invalid
             return
         
@@ -76,7 +79,7 @@ def get_user_id(request, backend: str | None = None):
         
     else:
         raise ValueError(
-            f"Unknown auth backend: '{resolved}'. "
+            f"Unknown auth backend: '{backend}'. "
             f"Supported backends are: {', '.join(SUPPORTED_BACKENDS)}."
         )
 
@@ -85,21 +88,21 @@ def set_default_auth_backend(backend: str) -> None:
     """
     Set the process-wide default authentication backend.
 
-    This affects all subsequent calls to ``login``, ``logout``, and their
-    async equivalents when no explicit ``backend`` argument is passed.
+    This affects all subsequent calls to `login`, `logout`, and their
+    async equivalents when no explicit `backend` argument is passed.
 
     Args:
-        backend: Either ``"session"`` or ``"jwt"``.
+        backend: Either `"session"` or `"jwt"`.
 
     Raises:
         ValueError: If the given backend is not a supported identifier.
 
     Example:
-    ```py
+    ``py
     from duck.contrib.auth import set_default_auth_backend
 
     set_default_auth_backend("jwt")
-    ```
+    ``
     """
     global DEFAULT_AUTH_BACKEND
 
@@ -114,41 +117,45 @@ def set_default_auth_backend(backend: str) -> None:
 
 
 def authenticate(
-    request: Any,
+    request: HttpRequest,
     username: str | None = None,
     password: str | None = None,
     *,
     explicit_username: bool = False,
+    attach_user_to_request: bool = True,
     **fields: str,
 ) -> Any:
     """
     Verify credentials against the User model and return the user if valid.
 
-    Identify the user with exactly one of: ``username`` (looked up by the
-    model's ``USERNAME_FIELD``, or by the field literally named ``username``
-    when ``explicit_username`` is true), or a single explicit field passed as
-    a keyword argument, e.g. ``email="brian@example.com"``. Then verifies the
+    Identify the user with exactly one of: `username` (looked up by the
+    model's `USERNAME_FIELD`, or by the field literally named `username`
+    when `explicit_username` is true), or a single explicit field passed as
+    a keyword argument, e.g. `email="brian@example.com"`. Then verifies the
     password using Django's hasher. Does not touch the session or any auth
-    state — that is ``login``'s responsibility.
+    state — that is `login`'s responsibility.
 
     Args:
         request:
             The Duck request object.
         
         username:
-            The value to look up. Matched against ``USERNAME_FIELD``, or
-            against the ``username`` field when ``explicit_username`` is true.
+            The value to look up. Matched against `USERNAME_FIELD`, or
+            against the `username` field when `explicit_username` is true.
             Cannot be combined with an explicit field.
             
         password:
             The plain-text password to verify.
             
         explicit_username:
-            If true, look ``username`` up using the model's
-            ``username`` field instead of ``USERNAME_FIELD``.
+            If true, look `username` up using the model's
+            `username` field instead of `USERNAME_FIELD`.
+        
+        attach_user_to_request:
+            Whether to attach user instance to the request object. Defaults to True.
             
         **fields:
-            A single explicit lookup, e.g. ``email="brian@example.com"``.
+            A single explicit lookup, e.g. `email="brian@example.com"`.
             The field must be a unique field on the User model.
 
     Returns:
@@ -156,21 +163,21 @@ def authenticate(
 
     Raises:
         ValueError:
-            If ``password`` is missing, if no identifier or more than
-            one identifier is given, if ``explicit_username`` is set without
-            ``username``, or if the field does not exist or is not unique.
+            If `password` is missing, if no identifier or more than
+            one identifier is given, if `explicit_username` is set without
+            `username`, or if the field does not exist or is not unique.
         
         AuthenticationError:
             If the user does not exist, is inactive, or the
             password does not match.
 
     Example:
-    ```py
+    ``py
     user = authenticate(request, "brian_or_brian@gmail.com", "secret")
     user = authenticate(request, "brian", "secret", explicit_username=True)
     user = authenticate(request, password="secret", email="brian@example.com")
     login(request, user)
-    ```
+    ``
     """
     if password is None:
         raise ValueError("'password' is required.")
@@ -222,11 +229,14 @@ def authenticate(
     if not django_check_password(password, user.password):
         raise AuthenticationError("Authentication failed: invalid credentials.")
 
+    if attach_user_to_request:
+        request.user = user
+
     return user
 
 
 def login(
-    request: Any,
+    request: HttpRequest,
     user: Any | None = None,
     user_id: str | int | None = None,
     backend: str | None = None,
@@ -234,39 +244,39 @@ def login(
     """
     Log in an authenticated user using the configured authentication backend.
 
-    Either ``user`` or ``user_id`` must be provided, but not both. When ``user``
-    is provided, its ``pk`` attribute is used as the authenticated identity.
-    When ``user_id`` is provided, it is used directly, which is useful for fast
+    Either `user` or `user_id` must be provided, but not both. When `user`
+    is provided, its `pk` attribute is used as the authenticated identity.
+    When `user_id` is provided, it is used directly, which is useful for fast
     logins where the user identity is already known.
 
-    For the ``session`` backend, the user ID and backend name are stored in
-    ``request.SESSION``. For the ``jwt`` backend, the same values are stored in
-    ``request.JWT``.
+    For the `session` backend, the user ID and backend name are stored in
+    `request.SESSION`. For the `jwt` backend, the same values are stored in
+    `request.JWT`.
 
     Args:
         request: The Duck request object.
-        user: Authenticated user instance returned by ``authenticate``.
+        user: Authenticated user instance returned by `authenticate`.
         user_id: Authenticated user's unique ID.
         backend: Authentication backend to use. Supported values are
-            ``"session"`` and ``"jwt"``. Defaults to ``DEFAULT_AUTH_BACKEND``.
+            `"session"` and `"jwt"`. Defaults to `DEFAULT_AUTH_BACKEND`.
 
     Raises:
-        AuthenticationError: If neither ``user`` nor ``user_id`` is provided,
-            if both are provided, if ``user`` has no valid ``pk``, or if
-            ``user_id`` is invalid.
+        AuthenticationError: If neither `user` nor `user_id` is provided,
+            if both are provided, if `user` has no valid `pk`, or if
+            `user_id` is invalid.
         ValueError: If an unsupported backend name is provided.
 
     Example 1:
-    ```py
+    ``py
     user = authenticate(request, "brian@example.com", "secret")
     login(request, user=user)
-    ```
+    ``
     
     Example 2:
-    ```py
+    ``py
     user_id = 1 # If user id is already known.
     login(request, user_id=user_id)
-    ```
+    ``
     """
     if user is None and user_id is None:
         raise AuthenticationError(
@@ -323,7 +333,7 @@ def login(
         return
 
 
-def logout(request: Any, backend: str | None = None) -> None:
+def logout(request: HttpRequest, backend: str | None = None) -> None:
     """
     Clear the current user's auth state from the request.
 
@@ -334,16 +344,16 @@ def logout(request: Any, backend: str | None = None) -> None:
 
     Args:
         request: The Duck request object.
-        backend: Either ``"session"`` or ``"jwt"``. Defaults to the value
-            set by ``set_default_auth_backend()`` (initially ``"session"``).
+        backend: Either `"session"` or `"jwt"`. Defaults to the value
+            set by `set_default_auth_backend()` (initially `"session"`).
 
     Raises:
         ValueError: If an unsupported backend name is given.
 
     Example:
-    ```python
+    ``python
     logout(request)
-    ```
+    ``
     """
     resolved = backend or DEFAULT_AUTH_BACKEND
 
@@ -362,7 +372,12 @@ def logout(request: Any, backend: str | None = None) -> None:
     )
 
 
-def get_user(request: Any, backend: str | None = None) -> Any | None:
+def get_user(
+    request: HttpRequest,
+    backend: str | None = None,
+    attach_user_to_request: bool = True,
+    refetch: bool = False,
+) -> Any | None:
     """
     Resolve the currently authenticated user.
 
@@ -371,31 +386,32 @@ def get_user(request: Any, backend: str | None = None) -> Any | None:
 
     Args:
         request: The Duck request object.
-        backend: Authentication backend to use. Supported values are
-            ``"session"`` and ``"jwt"``. Defaults to ``DEFAULT_AUTH_BACKEND``.
-
+        backend: Authentication backend to use. Supported values are `"session"` and `"jwt"`. Defaults to `DEFAULT_AUTH_BACKEND`.
+        attach_user_to_request: Whether to user instance to the HttpRequest. Defaults to True.
+        refetch: Whether to do a refetch from DB if the `HttpRequest.user` is already populated. Defaults to False.
+        
     Returns:
         The authenticated User instance if a valid identity exists, otherwise
-        ``None``.
+        `None`.
 
     Raises:
         ValueError: If an unsupported backend name is provided.
 
     Example:
-        ```py
+        ``py
         user = get_user(request)
 
         if user:
             print(f"Logged in as {user}")
-        ```
+        ``
     """
     resolved = backend or DEFAULT_AUTH_BACKEND
 
     if resolved == "session":
-        return get_user_from_session(request)
+        return get_user_from_session(request, attach_user_to_request=attach_user_to_request, refetch=refetch)
 
     if resolved == "jwt":
-        return get_user_from_jwt(request)
+        return get_user_from_jwt(request, attach_user_to_request=attach_user_to_request, refetch=refetch)
 
     raise ValueError(
         f"Unknown auth backend: {resolved!r}. "
@@ -403,25 +419,34 @@ def get_user(request: Any, backend: str | None = None) -> Any | None:
     )
 
 
-def get_user_from_session(request: Any) -> Any | None:
+def get_user_from_session(
+    request: HttpRequest,
+    attach_user_to_request: bool = True,
+    refetch: bool = False,
+) -> Any | None:
     """
     Resolve the currently logged-in user from the session.
 
     Args:
         request: The Duck request object.
+        attach_user_to_request: Whether to user instance to the HttpRequest. Defaults to True.
+        refetch: Whether to do a refetch from DB if the `HttpRequest.user` is already populated. Defaults to False.
 
     Returns:
-        The User instance if a valid session entry exists, otherwise ``None``.
+        The User instance if a valid session entry exists, otherwise `None`.
 
     Example:
     
-    ````py
+    ``py
     user = get_user_from_session(request)
 
     if user:
         print(f"Logged in as {user}")
-    ```
+    ``
     """
+    if request.user and not refetch:
+        return request.user
+    
     user_id = get_user_id(request, backend="session")
     
     if user_id is None:
@@ -430,34 +455,52 @@ def get_user_from_session(request: Any) -> Any | None:
     # Look up the stored primary key against the User model
     User = get_user_model()
 
+    # Fetch user from DB
     try:
-        return User.objects.get(pk=user_id)
+        user = User.objects.get(pk=user_id)
+
+        if attach_user_to_request:
+            request.user = user
+
     except User.DoesNotExist:
         return None
+    
+    # Return the user instance
+    return user
 
 
-def get_user_from_jwt(request: Any) -> Any | None:
+def get_user_from_jwt(
+    request: HttpRequest,
+    attach_user_to_request: bool = True,
+    refetch: bool = False,
+) -> Any | None:
     """
     Resolve the currently authenticated user from the JWT store.
 
-    Reads the user id written by ``login`` from ``request.JWT``. Returns
-    ``None`` if the entry is absent or the referenced user no longer exists.
+    Reads the user id written by `login` from `request.JWT`. Returns
+    `None` if the entry is absent or the referenced user no longer exists.
 
     Args:
         request: The Duck request object.
+        attach_user_to_request: Whether to user instance to the HttpRequest. Defaults to True.
+        refetch: Whether to do a refetch from DB if the `HttpRequest.user` is already populated. Defaults to False.
 
     Returns:
-        The User instance if a valid JWT entry exists, otherwise ``None``.
+        The User instance if a valid JWT entry exists, otherwise `None`.
 
     Example:
     
-    ```py
+    ``py
     user = get_user_from_jwt(request)
 
     if user:
         print(f"JWT user: {user}")
-    ```
+    ``
     """
+    if request.user and not refetch:
+        return request.user
+
+    # Get User ID
     user_id = get_user_id(request, backend="jwt")
     
     if user_id is None:
@@ -466,15 +509,23 @@ def get_user_from_jwt(request: Any) -> Any | None:
     # Resolve the stored primary key
     User = get_user_model()
 
+    # Fetch user from DB
     try:
-        return User.objects.get(pk=user_id)
+        user = User.objects.get(pk=user_id)
+
+        if attach_user_to_request:
+            request.user = user
+
     except User.DoesNotExist:
         return None
+    
+    # Return the user instance
+    return user
 
 
 # Async API
 
-async def async_get_user_id(request, backend: str | None = None):
+async def async_get_user_id(request: HttpRequest, backend: str | None = None):
     """
     Asynchronously returns the user ID from a supported backend.
     """
@@ -482,17 +533,18 @@ async def async_get_user_id(request, backend: str | None = None):
 
 
 async def async_authenticate(
-    request: Any,
+    request: HttpRequest,
     username: str | None = None,
     password: str | None = None,
     *,
     explicit_username: bool = False,
+    attach_user_to_request: bool = True,
     **fields: str,
 ) -> Any:
     """
-    Async version of ``authenticate``.
+    Async version of `authenticate`.
 
-    Wraps the sync ORM calls via ``ensure_async`` so the event loop is
+    Wraps the sync ORM calls via `ensure_async` so the event loop is
     never blocked.
     
     Args:
@@ -500,19 +552,22 @@ async def async_authenticate(
             The Duck request object.
         
         username:
-            The value to look up. Matched against ``USERNAME_FIELD``, or
-            against the ``username`` field when ``explicit_username`` is true.
+            The value to look up. Matched against `USERNAME_FIELD`, or
+            against the `username` field when `explicit_username` is true.
             Cannot be combined with an explicit field.
             
         password:
             The plain-text password to verify.
             
         explicit_username:
-            If true, look ``username`` up using the model's
-            ``username`` field instead of ``USERNAME_FIELD``.
+            If true, look `username` up using the model's
+            `username` field instead of `USERNAME_FIELD`.
+        
+        attach_user_to_request:
+            Whether to attach user instance to the request object. Defaults to True.
             
         **fields:
-            A single explicit lookup, e.g. ``email="brian@example.com"``.
+            A single explicit lookup, e.g. `email="brian@example.com"`.
             The field must be a unique field on the User model.
 
     Returns:
@@ -520,27 +575,34 @@ async def async_authenticate(
 
     Raises:
         ValueError:
-            If ``password`` is missing, if no identifier or more than
-            one identifier is given, if ``explicit_username`` is set without
-            ``username``, or if the field does not exist or is not unique.
+            If `password` is missing, if no identifier or more than
+            one identifier is given, if `explicit_username` is set without
+            `username`, or if the field does not exist or is not unique.
         
         AuthenticationError:
             If the user does not exist, is inactive, or the
             password does not match.
 
     Example:
-    ```py
+    ``py
     user = authenticate(request, "brian_or_brian@gmail.com", "secret")
     user = authenticate(request, "brian", "secret", explicit_username=True)
     user = authenticate(request, password="secret", email="brian@example.com")
     login(request, user)
-    ```
+    ``
     """
-    return await ensure_async(authenticate)(request, username, password, explicit_username=explicit_username, **fields)
+    return await ensure_async(authenticate)(
+        request,
+        username,
+        password,
+        explicit_username=explicit_username,
+        attach_user_to_request=attach_user_to_request,
+        **fields,
+    )
 
 
 async def async_login(
-    request: Any,
+    request: HttpRequest,
     user: Any | None = None,
     user_id: str | int | None = None,
     backend: str | None = None,
@@ -548,110 +610,128 @@ async def async_login(
     """
     Asynchronously log in an authenticated user using the configured authentication backend.
 
-    Either ``user`` or ``user_id`` must be provided, but not both. When ``user``
-    is provided, its ``pk`` attribute is used as the authenticated identity.
-    When ``user_id`` is provided, it is used directly, which is useful for fast
+    Either `user` or `user_id` must be provided, but not both. When `user`
+    is provided, its `pk` attribute is used as the authenticated identity.
+    When `user_id` is provided, it is used directly, which is useful for fast
     logins where the user identity is already known.
 
-    For the ``session`` backend, the user ID and backend name are stored in
-    ``request.SESSION``. For the ``jwt`` backend, the same values are stored in
-    ``request.JWT``.
+    For the `session` backend, the user ID and backend name are stored in
+    `request.SESSION`. For the `jwt` backend, the same values are stored in
+    `request.JWT`.
 
     Args:
         request: The Duck request object.
-        user: Authenticated user instance returned by ``authenticate``.
+        user: Authenticated user instance returned by `authenticate`.
         user_id: Authenticated user's unique ID.
         backend: Authentication backend to use. Supported values are
-            ``"session"`` and ``"jwt"``. Defaults to ``DEFAULT_AUTH_BACKEND``.
+            `"session"` and `"jwt"`. Defaults to `DEFAULT_AUTH_BACKEND`.
 
     Raises:
-        AuthenticationError: If neither ``user`` nor ``user_id`` is provided,
-            if both are provided, if ``user`` has no valid ``pk``, or if
-            ``user_id`` is invalid.
+        AuthenticationError: If neither `user` nor `user_id` is provided,
+            if both are provided, if `user` has no valid `pk`, or if
+            `user_id` is invalid.
         ValueError: If an unsupported backend name is provided.
 
     Example 1:
-    ```py
+    ``py
     user = authenticate(request, "brian@example.com", "secret")
     login(request, user=user)
-    ```
+    ``
     
     Example 2:
-    ```py
+    ``py
     user_id = 1 # If user id is already known.
     login(request, user_id=user_id)
-    ```
+    ``
     """
     await ensure_async(login)(request, user, user_id, backend)
 
 
-async def async_logout(request: Any, backend: str | None = None) -> None:
+async def async_logout(request: HttpRequest, backend: str | None = None) -> None:
     """
-    Async version of ``logout``.
+    Async version of `logout`.
 
     Args:
         request: The Duck request object.
-        backend: Either ``"session"`` or ``"jwt"``. Defaults to the value
-            set by ``set_default_auth_backend()`` (initially ``"session"``).
+        backend: Either `"session"` or `"jwt"`. Defaults to the value
+            set by `set_default_auth_backend()` (initially `"session"`).
 
     Raises:
-        ValueError: Propagated from ``logout``.
+        ValueError: Propagated from `logout`.
     """
     await ensure_async(logout)(request, backend)
 
 
-async def async_get_user(request: Any, backend: str | None = None) -> Any | None:
+async def async_get_user(
+    request: HttpRequest,
+    backend: str | None = None,
+    attach_user_to_request: bool = True,
+    refetch: bool = False,
+) -> Any | None:
     """
-    Async version of ``get_user``.
+    Async version of `get_user`.
 
     Resolves the currently authenticated user using the selected
     authentication backend without blocking the event loop.
 
     Args:
         request: The Duck request object.
-        backend: Authentication backend to use. Supported values are
-            ``"session"`` and ``"jwt"``. Defaults to ``DEFAULT_AUTH_BACKEND``.
-
+        backend: Authentication backend to use. Supported values are `"session"` and `"jwt"`. Defaults to `DEFAULT_AUTH_BACKEND`.
+        attach_user_to_request: Whether to user instance to the HttpRequest. Defaults to True.
+        refetch: Whether to do a refetch from DB if the `HttpRequest.user` is already populated. Defaults to False.
+        
     Returns:
         The authenticated User instance if a valid identity exists, otherwise
-        ``None``.
+        `None`.
 
     Raises:
-        ValueError: Propagated from ``get_user`` if an unsupported backend
+        ValueError: Propagated from `get_user` if an unsupported backend
             name is provided.
 
     Example:
-        ```py
+        ``py
         user = await async_get_user(request)
 
         if user:
             print(f"Logged in as {user}")
-        ```
+        ``
     """
-    return await ensure_async(get_user)(request, backend)
+    return await ensure_async(get_user)(request, backend, attach_user_to_request=attach_user_to_request, refetch=refetch)
     
 
-async def async_get_user_from_session(request: Any) -> Any | None:
+async def async_get_user_from_session(
+    request: HttpRequest,
+    attach_user_to_request: bool = True,
+    refetch: bool = False,
+) -> Any | None:
     """
-    Async version of ``get_user_from_session``.
+    Async version of `get_user_from_session`.
 
     Args:
         request: The Duck request object.
-
+        attach_user_to_request: Whether to user instance to the HttpRequest. Defaults to True.
+        refetch: Whether to do a refetch from DB if the `HttpRequest.user` is already populated. Defaults to False.
+        
     Returns:
-        The User instance if a valid session exists, otherwise ``None``.
+        The User instance if a valid session exists, otherwise `None`.
     """
-    return await ensure_async(get_user_from_session)(request)
+    return await ensure_async(get_user_from_session)(request, attach_user_to_request=attach_user_to_request, refetch=refetch)
 
 
-async def async_get_user_from_jwt(request: Any) -> Any | None:
+async def async_get_user_from_jwt(
+    request: HttpRequest,
+    attach_user_to_request: bool = True,
+    refetch: bool = False,
+) -> Any | None:
     """
-    Async version of ``get_user_from_jwt``.
+    Async version of `get_user_from_jwt`.
 
     Args:
         request: The Duck request object.
+        attach_user_to_request: Whether to user instance to the HttpRequest. Defaults to True.
+        refetch: Whether to do a refetch from DB if the `HttpRequest.user` is already populated. Defaults to False.     
 
     Returns:
-        The User instance if a valid JWT entry exists, otherwise ``None``.
+        The User instance if a valid JWT entry exists, otherwise `None`.
     """
-    return await ensure_async(get_user_from_jwt)(request)
+    return await ensure_async(get_user_from_jwt)(request, attach_user_to_request=attach_user_to_request, refetch=refetch)

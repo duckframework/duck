@@ -11,6 +11,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- Added decorator `prefetch_user` to `duck.contrib.auth.decorators` module. It tries to fetch and attach user object to HTTP request. You can use it on views that require optional user object.
+- Added function `server_domain` to `duck.shortcuts` module - this makes it easy to resolve the server domain.
 - Module `duck.utils.ipc` now support pipe usage for inter-process communication. It provides a simple interface for creating, reading from, and writing to named pipes (FIFOs) in a cross-platform manner.
 - You can now run automations in a separate process by setting `RUN_AUTOMATIONS_IN_NEW_PROCESS` to `True` in your settings. This allows for better isolation and resource management of automation tasks.
 - First step towards Duck's own ORM which will  use sqlalchemy under the hood.

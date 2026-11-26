@@ -455,7 +455,7 @@ class WorkerThreadManager:
                 
             except Exception as e:
                 if self.enable_logs:
-                    logger.log(f"Error in monitor loop: {e}", level=logger.WARNING)
+                    logger.log_raw(f"Error in monitor loop: {e}", level=logger.WARNING)
 
                     if self.verbose_logs:
                         logger.log_exception(e)

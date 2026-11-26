@@ -479,7 +479,7 @@ class WorkerProcessManager:
                     # Process is not healthy
                     if not healthy:
                         if self.enable_logs:
-                            logger.log(unhealthy_msg, level=logger.WARNING)
+                            logger.log_raw(unhealthy_msg, level=logger.WARNING)
 
                         # Restart the worker process
                         self._restart_worker(idx)

@@ -6,6 +6,8 @@ import os
 import sys
 import pathlib
 
+from typing import Any
+
 from duck.html.components.utils.include import (
     BUILTIN_COMPONENTS,
     components_include,
@@ -67,7 +69,7 @@ NORMALIZERS: list[str] = normalizers
 # Response Content Compression
 # Whether to compress response content
 # Note: If a backend server like Django is used, then content compression will depend on that server.
-CONTENT_COMPRESSION: dict[str] = {
+CONTENT_COMPRESSION: dict[str, Any] = {
     "encoding": "gzip",
     "min_size": 1024,  # files more than 1KB
     "max_size": 512 * 1024,  # files not more than 512KB
@@ -169,7 +171,7 @@ TEMPLATETAGS_MODULE: str = ""
 # The following are the arguments parsed to custom template callables:
 #     current_response: The HTTP response object containing the preprocessed response.
 #     request (optional): The corresponding request, can be None if the response was generated at a lower level before the request data was processed.
-CUSTOM_TEMPLATES: dict = {
+CUSTOM_TEMPLATES: dict[str, Any] = {
     # Example:
     # 404: lambda current_response, request: "The 404 response was overridden",
 }
@@ -320,12 +322,12 @@ SESSION_STORAGE: str = "duck.utils.caching.KeyAsFolderCache"
 # These are global static directories to lookup for static files when
 # `collectstatic` command is used (in production)
 # Blueprint static dirs will be resolved automatically, no need to be included here.
-GLOBAL_STATIC_DIRS: list[str] = [BASE_DIR / "web/ui/static"]
+GLOBAL_STATIC_DIRS: list[str | pathlib.Path] = [BASE_DIR / "web/ui/static"]
 
 
 # The root directory for storing static files.
 # Auto created if it doesn't exist
-STATIC_ROOT: str = BASE_DIR / "assets/staticfiles"
+STATIC_ROOT: str | pathlib.Path = BASE_DIR / "assets/staticfiles"
 
 
 # The URL to use for serving static files.
@@ -337,7 +339,7 @@ STATIC_URL: str = "static/"
 # Media Root
 # This is where the media files will reside in.
 # Auto created if it doesn't exist
-MEDIA_ROOT: str = BASE_DIR / "assets/media"
+MEDIA_ROOT: str | pathlib.Path = BASE_DIR / "assets/media"
 
 
 # Media URL
@@ -345,11 +347,35 @@ MEDIA_ROOT: str = BASE_DIR / "assets/media"
 MEDIA_URL: str = "media/"
 
 
+# STORAGE SETTINGS
+
+# These are the storage backends that will be used for storing files.
+STORAGE_BACKENDS: dict[str, dict[str, Any]] = {
+    "default": {
+        "backend": "duck.contrib.storage.backends.local.LocalStorage",
+    },
+    "staticfiles": {
+        "backend": "duck.contrib.storage.backends.local.LocalStorage",
+        "options": {
+            "root": STATIC_ROOT,
+            "base_url": STATIC_URL,
+        }
+    },
+    "mediafiles": {
+        "backend": "duck.contrib.storage.backends.local.LocalStorage",
+        "options": {
+            "root": MEDIA_ROOT,
+            "base_url": MEDIA_URL,
+        }
+    },
+}
+
+
 # LOGGING SETTINGS
 
 # Logging Directory
 # This is the directory to place all logs
-LOGGING_DIR: str = BASE_DIR / "assets/logs"
+LOGGING_DIR: str | pathlib.Path = BASE_DIR / "assets/logs"
 
 
 # Log to File
@@ -361,12 +387,12 @@ LOG_TO_FILE: bool = True
 # SSL CERTIFICATE SETTINGS
 
 # SSL Certificate Location
-SSL_CERTFILE_LOCATION: str = BASE_DIR / "etc/ssl/server.crt"
+SSL_CERTFILE_LOCATION: str | pathlib.Path = BASE_DIR / "etc/ssl/server.crt"
 
 
 # SSL Private Key Location
 # SECURITY WARNING: Keep this safe to avoid security bridges
-SSL_PRIVATE_KEY_LOCATION: str = BASE_DIR / "etc/ssl/server.key"
+SSL_PRIVATE_KEY_LOCATION: str | pathlib.Path = BASE_DIR / "etc/ssl/server.key"
 
 
 # SYSTEMD CONFIGURATION

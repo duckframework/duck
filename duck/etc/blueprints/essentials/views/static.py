@@ -74,14 +74,13 @@ async def async_dev_find_staticfile(staticfile: str) -> Optional[str]:
     """
     from duck.cli.commands.collectstatic import CollectStaticCommand
     
-    staticfile_root_name = pathlib.Path(staticfile).name
     global_static_dirs = SETTINGS["GLOBAL_STATIC_DIRS"]
     blueprint_static_dirs: Generator = CollectStaticCommand.find_blueprint_static_dirs()
     original_staticfile = staticfile
     
     # Try finding static file in global static dirs
     for static_dir in global_static_dirs:
-        staticfile = joinpaths(str(static_dir), original_staticfile)
+        staticfile = joinpaths(static_dir, original_staticfile)
         
         if os.path.isfile(staticfile):
             return staticfile

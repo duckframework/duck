@@ -102,29 +102,6 @@ TEMPLATES = [
 WSGI_APPLICATION = "web.backend.django.duckapp.duckapp.wsgi.application"
 
 
-# Storage Backends 
-STORAGE_BACKENDS = {
-    "default": {
-        "BACKEND": "duck.backend.django.storage.DuckStorage",
-        "OPTIONS": {
-            "backend_key": "default",
-        },
-    },
-    "staticfiles": {
-        "BACKEND": "duck.backend.django.storage.DuckStorage",
-        "OPTIONS": {
-            "backend_key": "staticfiles",
-        },
-    },
-    "mediafiles": {
-        "BACKEND": "duck.backend.django.storage.DuckStorage",
-        "OPTIONS": {
-            "backend_key": "mediafiles",
-        },
-    },
-} #!: duck-modified
-
-
 # Database
 # https://docs.djangoproject.com/en/5.0/ref/settings/#databases
 
@@ -188,6 +165,18 @@ MEDIAL_URL = "x-media/"  #!: duck-modified
 
 
 MEDIA_ROOT = DUCK_SETTINGS["MEDIA_ROOT"]  #!: duck-modified
+
+
+# Storage Backends 
+STORAGES = {
+    alias: {
+        "BACKEND": "duck.backend.django.storage.DuckStorage",
+        "OPTIONS": {
+            "backend_key": alias,
+            "base_url": STATIC_URL if alias == "staticfiles" else MEDIAL_URL # This arg is only used if LocalStorage is used.
+        },
+    } for alias in DUCK_SETTINGS["STORAGE_BACKENDS"].keys()
+} #!: duck-modified
 
 
 # Default primary key field type

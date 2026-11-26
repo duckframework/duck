@@ -82,16 +82,14 @@ class BaseFileUpload(io.BytesIO):
 
         return self.filename
         
-    def geturl(self, absolute: bool = True):
+    def geturl(self):
         """
         Get the URL for accessing the uploaded file.
 
         Returns:
             str: The URL for accessing the uploaded file.
         """
-        from duck.shortcuts import media
-
-        return media(self.filename, absolute=absolute)
+        raise NotImplementedError("Implementation of the method 'geturl' is required")
 
     def getsize(self):
         """
@@ -216,6 +214,23 @@ class PersistentFileUpload(BaseFileUpload):
     Notes:
         This saves the uploaded file to the current storage backend.
     """
+    def __init__(self, *args, **kw):
+        super().__init__(*args, **kw)
+
+        # Set the storage backend key
+        self._saved_stored_file = None
+
+    def geturl(self) -> str:
+        """
+        Get the URL for accessing the uploaded file.
+
+        Returns:
+            str: The URL for accessing the uploaded file.
+        """
+        if not self._saved_stored_file:
+            raise FileUploadError("File must be saved before getting URL, call `save()` first.")
+        
+        return self._saved_stored_file.url
 
     def save(self, folder: str = "", on_progress: ProgressCallback | None = None):
         """
@@ -228,8 +243,17 @@ class PersistentFileUpload(BaseFileUpload):
         
         backend = self.get_storage_backend()
 
+        # Reset the saved stored file reference
+        self._saved_stored_file = None
+                
         # Save file to backend
-        backend.save(self.initial_bytes, self.filename, folder=folder, on_progress=on_progress)
+        stored_file = backend.save(self.initial_bytes, self.filename, folder=folder, on_progress=on_progress)
+
+        # Update the saved stored file reference
+        self._saved_stored_file = stored_file
+
+        # Return the stored file
+        return stored_file
 
     async def async_save(self, folder: str = "", on_progress: ProgressCallback | None = None):
         """
@@ -242,6 +266,15 @@ class PersistentFileUpload(BaseFileUpload):
         
         backend = self.get_storage_backend()
 
+        # Reset the saved stored file reference
+        self._saved_stored_file = None
+
         # Save file to backend
-        await backend.async_save(self.initial_bytes, self.filename, folder=folder, on_progress=on_progress)
+        stored_file = await backend.async_save(self.initial_bytes, self.filename, folder=folder, on_progress=on_progress)
+
+        # Update the saved stored file reference
+        self._saved_stored_file = stored_file
+
+        # Return the stored file
+        return stored_file
 

@@ -328,7 +328,7 @@ class SessionStore(dict):
         """
         Clears all session data.
         """
-        is_empty = bool(self or None)
+        is_empty = False if self else True
         
         super().clear()
         

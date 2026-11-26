@@ -43,13 +43,14 @@ from duck.utils.path import (
 )
 from duck.utils.urlcrack import URL
 from duck.contrib.responses import make_response
-from duck.contrib.sync import ensure_async, ensure_sync
+from duck.contrib.sync import ensure_sync
 from duck.contrib.websockets import WebSocketView
 from duck.settings import SETTINGS
 from duck.exceptions.all import (
     RouteNotFoundError,
     TemplateError,
     SettingsError,
+    ApplicationError,
 )
 from duck.html.components import Component
 from duck.meta import Meta
@@ -77,6 +78,7 @@ __all__ = [
     "static_filepath",
     "media_filepath",
     "csrf_token",
+    "server_domain",
 ]
 
 
@@ -768,3 +770,15 @@ def to_response(value: Any, **kwargs) -> Union[BaseResponse, HttpResponse]:
     
     # Return final http response
     return value
+
+
+def server_domain(failsafe: bool = False) -> Optional[str]:
+    """
+    Returns the server domain (only if app has been setup).
+    """
+    domain = Meta.get_metadata("DUCK_SERVER_DOMAIN")
+
+    if not domain and not failsafe:
+        raise ApplicationError("Resolving the server domain failed. Ensure the app is running or call App.setup()")
+    
+    return domain

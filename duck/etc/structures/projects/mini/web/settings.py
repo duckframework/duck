@@ -3,7 +3,6 @@ File containing settings for Duck application.
 """
 # yapf: disable
 import os
-import json
 import pathlib
 
 from duck.etc.middlewares import middlewares
@@ -81,9 +80,9 @@ USE_DJANGO: bool = False
 # SSL CERTIFICATE SETTINGS
 
 # SSL Certificate Location
-SSL_CERTFILE_LOCATION: str = BASE_DIR / "etc/ssl/server.crt"
+SSL_CERTFILE_LOCATION: str | pathlib.Path = BASE_DIR / "etc/ssl/server.crt"
 
 
 # SSL Private Key Location
 # SECURITY WARNING: Keep this safe to avoid security bridges
-SSL_PRIVATE_KEY_LOCATION: str = BASE_DIR / "etc/ssl/server.key"
+SSL_PRIVATE_KEY_LOCATION: str | pathlib.Path = BASE_DIR / "etc/ssl/server.key"

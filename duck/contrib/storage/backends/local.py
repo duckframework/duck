@@ -8,6 +8,7 @@ import os
 from typing import Any
 from pathlib import Path
 
+from duck.settings import SETTINGS
 from duck.contrib.sync import ensure_async
 from duck.contrib.storage.backends import (
     StorageBackend,
@@ -18,6 +19,8 @@ from duck.contrib.storage.backends import (
 )
 from duck.utils.fileio import FileIOStream, AsyncFileIOStream
 from duck.utils.caching import InMemoryCache
+from duck.utils.urlcrack import URL
+from duck.meta import Meta, MetaError
 
 
 FILE_CACHE = InMemoryCache(maxkeys=1024)
@@ -32,20 +35,40 @@ class LocalStorage(StorageBackend):
     and progress is reported per chunk.
     """
 
-    def __init__(self, root: str | Path, base_url: str = "/media", **kwargs: Any) -> None:
+    def __init__(self, root: str | Path, base_url: str = SETTINGS["MEDIA_URL"], **kwargs: Any) -> None:
         """
         Initializes the local backend.
 
         Args:
             root: Directory where files are written.
-            base_url: URL prefix that the web server maps to ``root``.
+            base_url: URL prefix that the web server maps to `root`.
             **kwargs: Extra arguments passed to StorageBackend.
         """
         super().__init__(**kwargs)
 
         # Set some attributes
         self.root = Path(root)
-        self.base_url = base_url.rstrip("/")
+        self.base_url = type(self).normalize_base_url(base_url)
+
+    @classmethod
+    def normalize_base_url(cls, base_url: str) -> str:
+        """
+        Parses the base URL and returns the normalized base URL.
+        """
+
+        # Process the base url
+        base_url_obj = URL(base_url)
+        
+        if not base_url_obj.scheme:
+            # If no scheme, assume it's a relative URL and prepend the server URL
+            try:
+                server_url = Meta.get_absolute_server_url()
+            except MetaError:
+                server_url = "/"
+
+            base_url = URL(server_url).innerjoin("/" + base_url).to_str() # Add leading slash to ensure it's treated as a relative path
+
+        return base_url
 
     def put(self, key: str, context: UploadContext, reporter: ProgressReporter) -> None:
         """
