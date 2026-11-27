@@ -55,6 +55,7 @@ finally:
 ```
 """
 
+import os
 import time
 import threading
 import multiprocessing
@@ -427,7 +428,14 @@ class WorkerProcessManager:
         
         while self.running:
             try:
+                if os.getenv("DUCK_SUPERVISOR_RESTARTING", "false") == "true":
+                    break
+
                 for idx, p in enumerate(list(self.worker_processes)):
+                    if os.getenv("DUCK_SUPERVISOR_RESTARTING", "false") == "true":
+                        break
+
+                    # Continue processing
                     healthy = p.is_alive()
                     unhealthy_msg = f"Detected dead worker process ({p.name}, pid={p.pid}), restarting..."
 

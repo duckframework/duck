@@ -54,6 +54,7 @@ finally:
 ```
 """
 
+import os
 import time
 import threading
 
@@ -387,11 +388,20 @@ class WorkerThreadManager:
         Non-blocking for main thread.
         """
         time.sleep(2) # Sleep a little
+
+        # Initialize heartbeat never called counter
         heartbeat_never_called_counter = 0
         
         while self.running:
             try:
+                if os.getenv("DUCK_SUPERVISOR_RESTARTING", "false") == "true":
+                    break
+                
                 for idx, t in enumerate(list(self.worker_threads)):
+                    if os.getenv("DUCK_SUPERVISOR_RESTARTING", "false") == "true":
+                        break
+                    
+                    # Continue
                     healthy = t.is_alive()
                     unhealthy_msg = f"Detected dead worker thread {t.name}, restarting..."
 

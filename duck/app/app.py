@@ -1235,7 +1235,7 @@ class App(BaseApp):
             if in_supervised_mode():
                 logger.log(
                     "Watching file changes with DuckSight reloader",
-                    level=logger.DEBUG,
+                    level=logger.DEBUG if not SETTINGS["USE_DJANGO"] else logger.SUCCESS,
                 )
             else:
                 logger.log(

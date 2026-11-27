@@ -142,6 +142,9 @@ class Supervisor:
         Returns:
             None
         """
+        # This tells WorkerProcessManager/WorkerThreadManager to restart unhealthy/dead workers
+        os.environ["DUCK_SUPERVISOR_RESTARTING"] = "false"
+
         with self.lock:
             if self.stop_event.is_set() or self.state is State.RUNNING:
                 return
@@ -234,6 +237,9 @@ class Supervisor:
         Returns:
             None
         """
+        # This tells WorkerProcessManager/WorkerThreadManager to stop restarting workers afer we killed them
+        os.environ["DUCK_SUPERVISOR_RESTARTING"] = "true"
+
         with self.lock:
 
             if self.stop_event.is_set():
