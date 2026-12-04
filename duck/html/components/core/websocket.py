@@ -750,7 +750,10 @@ class EventHandler:
         request.SESSION = root_request.SESSION
         request.JWT = root_request.JWT
         request.AUTH = root_request.AUTH
-        request.user = getattr(root_request, "user", None)
+        
+        # Don't reuse user object because the user object might need to be refreshed on every navigation so that external updates like those which
+        # happened in admin dashboard propagate immediately before a hard refresh.
+        # request.user = getattr(root_request, "user", None)
         
         # Reuse the CSP nonce from the root request to keep nonces consistent during patching.
         latest_nonce = root_request.META.get("DUCK_CSP_NONCE", None)

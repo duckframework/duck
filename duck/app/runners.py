@@ -140,6 +140,16 @@ def _start_automations_dispatcher(
     """
     Starts automations dispatcher for running and managing automations on runtime.
     """
+    from duck.backend.django.setup import prepare_django
+
+    if in_new_process:
+        # Set process name.
+        setproctitle.setproctitle(process_name or "duck-automations")
+        
+        # Setup django just in case its models are used in automations
+        prepare_django(setup=True)
+
+    # Initialize the automations dispatcher
     dispatcher = SettingsLoaded.AUTOMATION_DISPATCHER()()
     
     if log_message:
@@ -163,10 +173,6 @@ def _start_automations_dispatcher(
             start_component_threadpool_manager=False,
             start_automations_eventloop_manager=True,
         )
-
-    if in_new_process:
-        # Set process name.
-        setproctitle.setproctitle(process_name or "duck-automations")
 
     # Start automations dispatcher
     dispatcher.start()

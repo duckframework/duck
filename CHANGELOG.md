@@ -35,6 +35,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- Fixed security bug in lively naviagation which reused `request.user` object thus letting external updates (like update in admin dashboard) propagate on hard refresh rather than immediately.
 - Fixed `FileInput` component bugs.
 - Fixed bug in `duck.contrib.sync.smart_async` which created unused event loops.
 - Fixed `FileInput` component having a `Clickable` subclass which caused an error.

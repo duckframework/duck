@@ -212,3 +212,9 @@ class MultiPartParserError(BaseException):
     """
     Exception when parsing multipart/form-data
     """
+
+
+class ValidationError(BaseException):
+    """
+    Exception class for validation errors.
+    """
