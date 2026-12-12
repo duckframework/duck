@@ -46,6 +46,9 @@ from duck.app.runners import (start_https_redirect_app, start_automations_dispat
 from duck.utils.xsocket import xsocket
 
 
+multiprocessing.set_start_method("forkserver")
+
+
 class App(BaseApp):
     """
     Initializes and configures the **Duck** application.
