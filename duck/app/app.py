@@ -88,6 +88,7 @@ class App(BaseApp):
         disable_ipc_handler: bool = False,
         must_register_ports: bool = True,
         one_instance: bool = True,
+        init_runtime_executor: bool = True,
     
         # Development / internal flags
         no_checks: bool = False,
@@ -190,6 +191,11 @@ class App(BaseApp):
 
             events: 
                 Events to handle e.g. {"on_start": some_callable}. Defaults to None.
+
+            init_runtime_executor:
+                Whether to initialize the runtime executor for concurrent tasks.
+                Defaults to True. If False, the runtime executor must be initialized
+                manually before starting the application.
             
         Raises:
             ApplicationError:
@@ -247,8 +253,11 @@ class App(BaseApp):
         self.https_redirect_process = None
         
         # Runtime executor
-        self.runtime_executor = get_or_create_thread_manager(id="app-runtime-executor")
-        
+        self.runtime_executor = None
+
+        if init_runtime_executor:
+            self.runtime_executor = get_or_create_thread_manager(id="app-runtime-executor")
+            
         # Super initialize
         super().__init__(
             name=name,
@@ -262,7 +271,7 @@ class App(BaseApp):
             workers=workers,
             force_worker_processes=force_worker_processes,
             events=events,
-            must_register_ports=self.must_register_ports
+            must_register_ports=self.must_register_ports,
         )
         
         # Main HTTP server
@@ -396,8 +405,10 @@ class App(BaseApp):
 
             # If we reached here, a response has been received
             return True
-        except Exception:
-            pass
+        
+        except Exception as e:
+            logger.log_exception(e)
+
         return False
 
     @property
@@ -1109,7 +1120,7 @@ class App(BaseApp):
             self.setup(skip_original_setup=self.skip_setup)
             
             # Start runtime executor
-            self.runtime_executor.start(max_workers=2)
+            self.runtime_executor.start(max_workers=4)
             
             # Run the main application
             return self._run(print_ansi_art=print_ansi_art)

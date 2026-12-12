@@ -125,7 +125,7 @@ class AsyncCollectStaticCommand:
 
             # Upload the file to the storage backend
             await storage.async_save_as(handle, key, source_mtime=mtime)
-            
+
         return True
 
     @classmethod

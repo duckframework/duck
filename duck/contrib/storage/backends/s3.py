@@ -33,7 +33,6 @@ except ModuleNotFoundError as e:
     raise StorageError("Module httpx is missing, please install using `pip install httpx`") from e
 
 
-
 def hmac_sha256(key: bytes, message: str) -> bytes:
     """
     Computes an HMAC-SHA256 digest.
@@ -46,7 +45,6 @@ def hmac_sha256(key: bytes, message: str) -> bytes:
         The raw digest bytes.
     """
     return hmac.new(key, message.encode(), hashlib.sha256).digest()
-
 
 
 def derive_signing_key(secret_key: str, date_stamp: str, region: str) -> bytes:

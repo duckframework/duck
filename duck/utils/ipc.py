@@ -36,6 +36,8 @@ with get_reader(use_pipe=True, delete_on_close=True) as reader:
 import os
 import stat
 
+from pathlib import Path
+
 
 def remove_file(filepath: str) -> bool:
     """
@@ -393,7 +395,7 @@ class PipeReader(FileReader):
             remove_file(self.filepath)
 
 
-def get_writer(filepath: str = ".ipc", delete_on_close: bool = False, use_pipe: bool = True) -> FileWriter:
+def get_writer(filepath: str = ".duck/ipc", delete_on_close: bool = False, use_pipe: bool = True) -> FileWriter:
     """
     Get a writer for sending messages.
 
@@ -415,12 +417,16 @@ def get_writer(filepath: str = ".ipc", delete_on_close: bool = False, use_pipe: 
             pass  # Pipes unavailable, fall back to a file.
 
     if not os.path.isfile(filepath):
+        # Try creating dirs
+        os.makedirs(Path(filepath).parent, exist_ok=True)
+        
         with open(filepath, "x"):
             pass  # Create the file if it doesn't exist
+        
     return FileWriter(filepath, delete_on_close=delete_on_close)
 
 
-def get_reader(filepath: str = ".ipc", delete_on_close: bool = False, use_pipe: bool = True) -> FileReader:
+def get_reader(filepath: str = ".duck/ipc", delete_on_close: bool = False, use_pipe: bool = True) -> FileReader:
     """
     Get a reader for receiving messages.
 
@@ -442,6 +448,10 @@ def get_reader(filepath: str = ".ipc", delete_on_close: bool = False, use_pipe: 
             pass  # Pipes unavailable, fall back to a file.
 
     if not os.path.isfile(filepath):
+        # Try creating dirs
+        os.makedirs(Path(filepath).parent, exist_ok=True)
+
         with open(filepath, "x"):
             pass  # Create the file if it doesn't exist
+
     return FileReader(filepath, delete_on_close=delete_on_close)

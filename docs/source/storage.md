@@ -65,9 +65,16 @@ STORAGE_BACKENDS = {
             "bucket": "my-bucket",
             "account_id": "your-cloudflare-account-id",
             "public_base_url": "https://cdn.example.com",
+            "access_key_id": "my-access-key-id",
+            "secret_access_key": "my-secret-access-key",
+            "root_folder": "media",
         },
     },
 }
+```
+
+```{note}
+You can use another S3-compatible provider by using `duck.contrib.storage.backends.s3.S3Storage` and providing extra `endpoint_url`.
 ```
 
 ---

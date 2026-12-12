@@ -3,9 +3,9 @@ import multiprocessing
 
 from typing import Optional
 
+from duck.logging import logger
 from duck.settings import SETTINGS
 from duck.settings.loaded import SettingsLoaded
-from duck.logging import logger
 from duck.app.background import start_task_managers
 
 
@@ -36,7 +36,7 @@ def _start_https_redirect_app(
         workers (Optional[int]): Number of workers to use for the HTTPS redirect server.
         force_worker_processes (bool): Whether to use worker processes instead of threads for the HTTPS redirect server.
     """
-    from duck.app.app import App
+    from duck.setup import setup
     from duck.app.microapp import HttpsRedirectMicroApp
 
     app = HttpsRedirectMicroApp(
@@ -54,6 +54,9 @@ def _start_https_redirect_app(
     if in_new_process:
         # Set process name.
         setproctitle.setproctitle(process_name or "duck-https-redirect-server")
+
+        # Setup Duck environment in the new process.
+        setup()
         
     # Start the microapp
     app.run(run_forever=True) # type: ignore # This is blocking; run_forever=True is blocking.
@@ -140,14 +143,14 @@ def _start_automations_dispatcher(
     """
     Starts automations dispatcher for running and managing automations on runtime.
     """
-    from duck.backend.django.setup import prepare_django
-
+    from duck.setup import setup
+    
     if in_new_process:
         # Set process name.
         setproctitle.setproctitle(process_name or "duck-automations")
-        
-        # Setup django just in case its models are used in automations
-        prepare_django(setup=True)
+
+        # Setup Duck environment in the new process.
+        setup()
 
     # Initialize the automations dispatcher
     dispatcher = SettingsLoaded.AUTOMATION_DISPATCHER()()

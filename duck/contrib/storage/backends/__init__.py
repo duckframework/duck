@@ -39,6 +39,7 @@ from duck.contrib.storage.backends.core.progress import (
 )
 
 from duck.utils.asyncio import raise_if_in_async_context
+from duck.utils.path import joinpaths
 from duck.utils.fileio import AsyncFileIOStream, FileIOStream, to_async_fileio_stream
 
 
@@ -293,6 +294,7 @@ class StorageBackend(ABC):
         processors: list[Processor] | None = None,
         chunk_size: int = DEFAULT_CHUNK_SIZE,
         progress_step: float = DEFAULT_PROGRESS_STEP,
+        root_folder: str = "",
     ) -> None:
         """
         Initializes the backend.
@@ -303,6 +305,7 @@ class StorageBackend(ABC):
             processors: Processors to run, in order, before every save.
             chunk_size: Bytes sent per chunk during uploads and streamed per chunk during downloads.
             progress_step: Percentage increment between progress events.
+            root_folder: Optional root folder for the storage.
 
         Raises:
             ValueError: If `progress_step` is not positive.
@@ -318,6 +321,7 @@ class StorageBackend(ABC):
         self.progress_callbacks: list[ProgressCallback] = []
         self.chunk_size = chunk_size
         self.progress_step = progress_step
+        self.root_folder = root_folder.strip("/")
 
     def processor(self, func: Processor) -> Processor:
         """
@@ -389,7 +393,7 @@ class StorageBackend(ABC):
         context = UploadContext(
             payload=payload,
             filename=safe_name,
-            folder=folder.strip("/"),
+            folder=joinpaths(self.root_folder, folder.strip("/")),
             content_type=guess_file_mimetype(safe_name)[0] or "application/octet-stream",
             cache_control=self.cache_control,
             metadata=dict(metadata or {}),
@@ -646,7 +650,7 @@ class StorageBackend(ABC):
         
         # Run the pipeline, then keep the caller's key
         context = self.build_context(data, Path(filename).name, folder, metadata)
-        context.key = filename
+        context.key = joinpaths(context.folder, filename)
 
         # Explicit mtime overrides the detected one
         if source_mtime is not None:
@@ -659,8 +663,8 @@ class StorageBackend(ABC):
         reporter.start()
 
         # Put data
-        if not self.is_unchanged(filename, context):
-            self.put(filename, context, reporter)
+        if not self.is_unchanged(context.key, context):
+            self.put(context.key, context, reporter)
 
         # Finish reporter
         reporter.finish()
@@ -699,7 +703,7 @@ class StorageBackend(ABC):
         """
         # Run the pipeline, then keep the caller's key
         context = await self.async_build_context(data, Path(filename).name, folder, metadata)
-        context.key = filename
+        context.key = joinpaths(context.folder, filename)
 
         # Explicit mtime overrides the detected one
         if source_mtime is not None:
@@ -712,8 +716,8 @@ class StorageBackend(ABC):
         await reporter.async_start()
 
         # Put data
-        if not await self.async_is_unchanged(filename, context):
-            await self.async_put(filename, context, reporter)
+        if not await self.async_is_unchanged(context.key, context):
+            await self.async_put(context.key, context, reporter)
 
         # Finish reporter
         await reporter.async_finish()

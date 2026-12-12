@@ -26,4 +26,4 @@ Let’s build something lightweight—and powerful—**together**.
 
 ---
 
-**#Python** &nbsp; **#Django** &nbsp; **#WebFramework** &nbsp; **#OpenSource** &nbsp; **#DevTools** &nbsp; **#DuckFramework**
+**#Python** &nbsp; **#WebFramework** &nbsp; **#OpenSource** &nbsp; **#DevTools** &nbsp; **#DuckFramework**

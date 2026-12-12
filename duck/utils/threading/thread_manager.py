@@ -65,11 +65,17 @@ from typing import (
 )
 
 from duck.exceptions.all import SettingsError
+from duck.utils.threading.patch import patch_threading
+
 
 try:
     from duck.logging import logger
 except SettingsError:
     from duck.logging import console as logger
+
+
+# Patch threading if not patched
+patch_threading()
 
 
 class HeartbeatUpdateNeverCalled(Exception):

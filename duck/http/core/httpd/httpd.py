@@ -101,18 +101,22 @@ def start_server_loop_in_worker(
     
     # Create compatible xsocket
     sock = xsocket(raw_socket=raw_socket)
+
+    # Resolve app name
+    appname = app_config.init_kwargs.get("name")
     
     # Create a duplicate of the app with the same configuration but with no checks, no logs, and skip setup.
     duplicate = App(
         *app_config.init_args,
         **{
             **app_config.init_kwargs,
+            "init_runtime_executor": False,
             "no_checks": True,
             "must_set_process_name": False,
             "skip_setup": True,
             "server_logs": False,
             "server_sock": sock,
-            "name": app_config.init_kwargs.get("name", "") + f"-worker-{uuid.uuid4()}",
+            "name":  appname + f"-{uuid.uuid4()}" if appname else f"app-{uuid.uuid4()}",
             "must_register_ports": False,  # Do not register ports in worker processes/threads
             "one_instance": False,  # Allow multiple instances of the app in worker processes/threads
         },
@@ -267,21 +271,21 @@ class BaseServer(Clonable):
         )
     
     @property
-    def sock(self):
+    def sock(self): # type: ignore
         return self.__sock
     
     @sock.setter
-    def sock(self, s: xsocket):
+    def sock(self, s: xsocket): # type: ignore
          if not isinstance(s, xsocket):
              raise TypeError(f"The provided argument must be an instance of `xsocket` not {type(s)}")
          self.__sock = s
          
     @property
-    def running(self):
+    def running(self): # type: ignore
         return self.__running
 
     @running.setter
-    def running(self, state: bool):
+    def running(self, state: bool): # type: ignore
         self.__running = state
 
     @property
@@ -310,7 +314,7 @@ class BaseServer(Clonable):
         Args:
             server_id (str): The unique ID of the server instance.
         """
-        return f".server-{server_id}-ipc"
+        return f"./duck/server-{server_id}-ipc"
 
     @classmethod
     def write_ipc_message(cls, message: str, server_id: str):
@@ -380,34 +384,34 @@ class BaseServer(Clonable):
             ipc_handler()
 
     def reload_ssl_context(self) -> bool:
-            """
-            Reloads only the SSL certificate and key files.
-            Keeps the base context (protocols, ciphers, etc.) intact.
+        """
+        Reloads only the SSL certificate and key files.
+        Keeps the base context (protocols, ciphers, etc.) intact.
+        
+        Raises:
+            RuntimeError: If `_ssl_context` is not set and `ssl_wrap_socket` has already been used.
+            Exception: Any other exception on error.
+        
+        Returns:
+            bool: Whether reload has actually been performed.
             
-            Raises:
-                RuntimeError: If `_ssl_context` is not set and `ssl_wrap_socket` has already been used.
-                Exception: Any other exception on error.
-            
-            Returns:
-                bool: Whether reload has actually been performed.
-                
-            Notes:
-                This does nothing if `_ssl_context` not set.
-            """
-            if not self._ssl_context:
-                if not self._ssl_wrap_socket_called:
-                    return False
-                raise RuntimeError("SSL context not set yet, `ssl_wrap_socket` has already been used.")
-            
-            # Get the key and certificate files from the SSL parameters
-            keyfile = self.ssl_params.get("keyfile")
-            certfile = self.ssl_params.get("certfile", "")
-    
-            # Load the new certificate and key files into the existing SSL context
-            self._ssl_context.load_cert_chain(certfile=certfile, keyfile=keyfile)
-            
-            # Return True to indicate that the reload was successful
-            return True
+        Notes:
+            This does nothing if `_ssl_context` not set.
+        """
+        if not self._ssl_context:
+            if not self._ssl_wrap_socket_called:
+                return False
+            raise RuntimeError("SSL context not set yet, `ssl_wrap_socket` has already been used.")
+        
+        # Get the key and certificate files from the SSL parameters
+        keyfile = self.ssl_params.get("keyfile")
+        certfile = self.ssl_params.get("certfile", "")
+
+        # Load the new certificate and key files into the existing SSL context
+        self._ssl_context.load_cert_chain(certfile=certfile, keyfile=keyfile)
+        
+        # Return True to indicate that the reload was successful
+        return True
             
     def ssl_wrap_socket(self, client_socket: socket.socket) -> ssl_xsocket:
         """
@@ -538,7 +542,10 @@ class BaseServer(Clonable):
                         f"\n  └── Consider providing workers argument to the App ",
                         level=logger.WARNING,
                     )
-                
+            
+            # Start critical task managers in the main process
+            self.application.start_critical_task_managers(recreate=False, in_worker=False)
+            
             # Start server loop in main process
             self.start_server_loop()
             

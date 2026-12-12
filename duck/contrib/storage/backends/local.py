@@ -108,7 +108,7 @@ class LocalStorage(StorageBackend):
             reporter: Progress reporter advanced after each chunk.
         """
         path = self.root / key
-
+        
         # Make directory asynchronously
         await ensure_async(path.parent.mkdir)(parents=True, exist_ok=True)
         

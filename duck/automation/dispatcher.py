@@ -94,7 +94,7 @@ class AutomationDispatcher:
         Notes:
             This method uses inter-process communication (IPC) to send a stop signal to the dispatcher.
         """
-        with ipc.get_writer(filepath=".automations-ipc") as writer:
+        with ipc.get_writer(filepath=".duck/automations-ipc") as writer:
             writer.write_message("stop")
         
     def start(self):
@@ -103,8 +103,8 @@ class AutomationDispatcher:
 
         NOTE: **This is blocking and will run until the dispatcher is stopped or the program is terminated.**
         """
-        with ipc.get_reader(filepath=".automations-ipc", delete_on_close=True) as reader:
-            with ipc.get_writer(filepath=".automations-ipc") as writer:
+        with ipc.get_reader(filepath=".duck/automations-ipc", delete_on_close=True) as reader:
+            with ipc.get_writer(filepath=".duck/automations-ipc") as writer:
                 # Clear IPC writer file
                 writer.write_message("")  # Clear ipc shared file
                 
