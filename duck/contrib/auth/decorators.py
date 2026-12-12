@@ -5,7 +5,6 @@ import functools
 import inspect
 
 from typing import Callable, Optional, Union, Any
-from types import CoroutineType
 
 from duck.contrib.sync import ensure_async, ensure_sync
 from duck.contrib.auth.helpers import get_user_id, async_get_user_id, get_user, async_get_user
@@ -309,7 +308,7 @@ def user_required(
 
 
 def condition_required(
-    condition: Callable[..., bool] | CoroutineType[Any, Any, bool],
+    condition: Callable[..., bool],
     view: Optional[Union[Callable, View]] = None,
     *,
     redirect_url: Optional[str] = None,
