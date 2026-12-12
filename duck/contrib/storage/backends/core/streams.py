@@ -274,7 +274,7 @@ class AsyncBytesStream:
         """
         self.buffer.close()
 
-    async def __aenter__(self) -> AsyncBytesStream:
+    async def __aenter__(self) -> "AsyncBytesStream":
         """
         Enters the async context manager.
 
