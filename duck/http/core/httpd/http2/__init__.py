@@ -2,31 +2,20 @@
 Base server implementation for HTTP/2
 """
 import re
-import os
-import h2
-import ssl
 import time
-import socket
 import queue
-import asyncio
 import base64
 
 from typing import (
     Tuple,
-    Dict,
     Optional,
-    List,
-    Callable,
 )
 
 from h2.config import H2Configuration
 from h2.connection import H2Connection
 
 from duck.settings import SETTINGS
-from duck.http.response import (
-    HttpResponse,
-    HttpSwitchProtocolResponse,
-)
+from duck.http.response import HttpSwitchProtocolResponse
 from duck.http.request_data import RequestData, RawRequestData
 from duck.http.core.httpd.httpd import (
     BaseServer,
@@ -34,7 +23,7 @@ from duck.http.core.httpd.httpd import (
 )
 from duck.logging import logger
 from duck.utils.xsocket import xsocket
-from duck.utils.xsocket.io import SocketIO, PayloadTooLargeError
+from duck.utils.xsocket.io import SocketIO
 from duck.utils.asyncio.eventloop import get_or_create_loop_manager
 
 
@@ -42,7 +31,8 @@ from duck.utils.asyncio.eventloop import get_or_create_loop_manager
 H2_UPGRADE_REGEX = re.compile(
     rb'^(?:[^\r\n]*\r\n)*Upgrade:\s*h2c?\s*(?:\r\n[^\r\n]*)*\r\n\r\n',
     re.IGNORECASE | re.MULTILINE
-)             
+)
+
 # Regex to extract HTTP2-Settings header value
 H2_SETTINGS_REGEX = re.compile(
     rb"HTTP2-Settings:\s*([A-Za-z0-9+\/=]+)",
@@ -66,21 +56,24 @@ class BaseHTTP2Server(BaseServer):
     - In WSGI mode, request handling may be offloaded to a synchronous thread 
           for execution outside the async context.
     """
+
     def set_h2_settings(self, h2_conn):
         """
         Sets the H2 settings on the unitiated h2 connection.
         """
+        from h2.settings import SettingCodes
+
         h2_conn.update_settings({
-            h2.settings.SettingCodes.INITIAL_WINDOW_SIZE: 2**24,  # e.g., 16MB window
-            h2.settings.SettingCodes.MAX_CONCURRENT_STREAMS: 100
+            SettingCodes.INITIAL_WINDOW_SIZE: 2**24,  # e.g., 16MB window
+            SettingCodes.MAX_CONCURRENT_STREAMS: 100
         })
         
     def handle_conn(
         self,
         sock: xsocket,
         addr: Tuple[str, int],
-        flowinfo: Optional = None,
-        scopeid: Optional = None,
+        flowinfo: Optional[int] = None,
+        scopeid: Optional[int] = None,
         strictly_http2: bool = False,
     ) -> None:
         """
@@ -89,8 +82,8 @@ class BaseHTTP2Server(BaseServer):
         Args:
             sock (xsocket): The client socket object.
             addr (Tuple[str, int]): Client ip and port.
-            flowinfo (Optional): Flow info if IPv6.
-            scopeid (Optional): Scope id if IPv6.
+            flowinfo (Optional[int]): Flow info if IPv6.
+            scopeid (Optional[int]): Scope id if IPv6.
             strictly_http2 (bool): Whether to srtrictly use `HTTP/2` without checking if user selected it.
         """
         from duck.contrib.responses.errors import timeout_error, bad_request
@@ -122,7 +115,7 @@ class BaseHTTP2Server(BaseServer):
                     
                     if settings_match:
                         settings_header = settings_match.group(1)
-                        settings_header = base64.urlsafe_base64decode(settings_header + "==")
+                        settings_header = base64.urlsafe_b64decode(settings_header + b"==")
                         
                     # Initialize some H2 variables
                     config = H2Configuration(client_side=False)
@@ -295,8 +288,8 @@ class BaseHTTP2Server(BaseServer):
         self,
         sock: xsocket,
         addr: Tuple[str, int],
-        flowinfo: Optional = None,
-        scopeid: Optional = None,
+        flowinfo: Optional[int] = None,
+        scopeid: Optional[int] = None,
         strictly_http2: bool = False,
     ) -> None:
         """

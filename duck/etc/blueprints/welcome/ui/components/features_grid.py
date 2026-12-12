@@ -113,9 +113,14 @@ class FeaturesGrid(InnerComponent):
         return Container(
             klass="wc-feature-card",
             style={"--feature-color": color, "animation-delay": delay},
-            inner_html=(
-                f'<span class="wc-feature-icon" style="--icon-delay:{delay};">{icon}</span>'
-                f'<span class="wc-feature-title">{title}</span>'
-                f'<span class="wc-feature-desc">{desc}</span>'
-            ),
+            children=[
+                Container(
+                    element="span",
+                    klass="wc-feature-icon",
+                    style={"--icon-delay": delay},
+                    text=icon,
+                ),
+                Container(element="span", klass="wc-feature-title", text=title),
+                Container(element="span", klass="wc-feature-desc", text=desc),
+            ],
         )

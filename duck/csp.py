@@ -1,7 +1,6 @@
 """
 Content-Security utility module.
 """
-import os
 
 from duck.secrets import generate_ascii_secret
 
@@ -19,11 +18,14 @@ def csp_nonce(request, add_nonce_prefix: bool = False) -> str:
         add_nonce_prefix (bool): Whether to add the prefix `nonce-` to the nonce value.    
     """
     nonce = request.META.get('DUCK_CSP_NONCE', None)
+
     if not nonce:
         nonce = generate_ascii_secret(16)
         request.META['DUCK_CSP_NONCE'] = nonce
+
     if add_nonce_prefix:
         return f"nonce-{nonce}"
+    
     return nonce
 
 
@@ -33,4 +35,4 @@ def refresh_nonce(request) -> str:
     """
     if "DUCK_CSP_NONCE" in request.META:
         del request.META["DUCK_CSP_NONCE"]
-        return csp_nonce(request)
+    return csp_nonce(request)

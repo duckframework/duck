@@ -23,6 +23,9 @@ class BaseInput(NoInnerComponent):
             "border-radius": Theme.current.border_radius,
             "font-size": Theme.current.font_size,
          })
+
+         # Set default value
+         self.props.setdefault("value", "")
          
 
 class Input(BaseInput):
@@ -41,6 +44,7 @@ class Input(BaseInput):
      """
     def on_create(self):
         super().on_create()
+
         self.props["min-width"] = "50%"
         self.props["min-height"] = "60px"
         
@@ -105,21 +109,27 @@ class InputWithLabel(FlexContainer):
     """
     def on_create(self):
         super().on_create()
+
         self.style["gap"] = "10px"
         self.style["flex-direction"] = "column"
         
         if self.kwargs.get("label_html"):
             label_html = self.kwargs.get('label_html')
             self.label = Label(inner_html=label_html)
+
+            # Add label child
             self.add_child(self.label)
         
         elif self.kwargs.get("label_text"):
             label_text = self.kwargs.get('label_text')
             self.label = Label(text=label_text)
+
+            # Add label child
             self.add_child(self.label)
         
         if self.kwargs.get("input"):
             self.inputfield = self.kwargs.get('input')
+
             if self.inputfield:
                 self.add_child(self.inputfield)
 
@@ -130,9 +140,10 @@ class CSRFInput(Input):
     `csrf_token` tag. You only need to parse a request to generate `csrfmiddleware` field so as to avoid
     `cross site request forgery attacks`.
     """
-    def __init__(self, request: "HttpRequest"):
+    def __init__(self, request):
         from duck.http.request import HttpRequest
-        
+
+        # Set some attributes
         self.request: HttpRequest = request
         self.add_to_registry = False # we don't care about live changes.
         

@@ -170,5 +170,5 @@ def get_parent_thread(thread_or_ident: Union[int, threading.Thread]) -> Optional
     return parent_ref() if parent_ref else None
 
 
-# Alias to stay backwards compatible with your previous API
+# Alias to stay backwards compatible with the previous API
 get_parent = get_parent_thread

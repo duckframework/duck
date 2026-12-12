@@ -7,7 +7,7 @@ import html
 import keyword
 import re
 
-from duck.html.components.container import Container
+from duck.html.components.container import Container, FlexContainer
 
 
 DUCK_PAGE_CODE = """
@@ -67,7 +67,7 @@ class Counter(Container):
 """.strip()
 
 
-class CodeShowcase(Container):
+class CodeShowcase(FlexContainer):
     """
     Renders two side-by-side code cards with macOS-style window chrome.
     """
@@ -77,7 +77,15 @@ class CodeShowcase(Container):
         Builds the two-column code showcase grid.
         """
         super().on_create()
+
+        # Setup class
         self.klass = "wc-code-section"
+
+        # Update style
+        self.style.update({
+            "gap": "2rem",
+            "flex-direction": "column",
+        })
 
         self.add_children([
             self.build_card("A Duck Page", DUCK_PAGE_CODE),
@@ -148,20 +156,28 @@ class CodeShowcase(Container):
         Returns:
             A Container styled as the code card.
         """
-        safe_title = html.escape(title)
         highlighted_code = self.highlight_python(code)
         
         return Container(
             klass="wc-code-card",
-            inner_html=(
-                '<div class="wc-code-header">'
-                '<div class="wc-code-dots">'
-                '<div class="wc-code-dot wc-dot-red"></div>'
-                '<div class="wc-code-dot wc-dot-yellow"></div>'
-                '<div class="wc-code-dot wc-dot-green"></div>'
-                '</div>'
-                f'<span class="wc-code-title">{safe_title}</span>'
-                '</div>'
-                f'<pre class="wc-code-body"><code>{highlighted_code}</code></pre>'
-            ),
+            children=[
+                Container(
+                    klass="wc-code-header",
+                    children=[
+                        Container(
+                            klass="wc-code-dots",
+                            children=[
+                                Container(klass=f"wc-code-dot {color}")
+                                for color in ("wc-dot-red", "wc-dot-yellow", "wc-dot-green")
+                            ],
+                        ),
+                        Container(element="span", klass="wc-code-title", text=title),
+                    ],
+                ),
+                Container(
+                    element="pre",
+                    klass="wc-code-body",
+                    children=[Container(element="code", inner_html=highlighted_code)],
+                ),
+            ],
         )

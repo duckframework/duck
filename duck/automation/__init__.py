@@ -13,6 +13,7 @@ This module provides classes and utilities to define and manage automated tasks.
 
 ```py
 import os
+
 from duck.automation.dispatcher import DispatcherV1
 from duck.automation.trigger import NoTrigger
 
@@ -29,6 +30,7 @@ automation = SimpleAutomation(
     start_time='immediate',
     schedules=1,
     interval=0,
+    async_=False,  # Set to True for asynchronous execution
 )  # Set automation schedules to -1 for infinite schedules
 
 # Instantiate a trigger that executes immediately
@@ -67,7 +69,9 @@ import asyncio
 import datetime
 import threading
 
-from duck.contrib.sync import convert_to_async_if_needed
+from typing import Callable, Optional
+
+from duck.contrib.sync import ensure_async
 from duck.utils.dateutils import build_readable_date, datetime_difference
 from duck.utils.asyncio import create_task
 from duck.utils.asyncio.eventloop import get_or_create_loop_manager
@@ -84,7 +88,7 @@ class AutomationThread(threading.Thread):
     Threading class for Automations execution.
     """
 
-    def set_on_stop_callback(self, callback: callable):
+    def set_on_stop_callback(self, callback: Callable):
         """
         Set a callback that will be called whenever the thread finishes execution.
 
@@ -93,6 +97,8 @@ class AutomationThread(threading.Thread):
         """
         if not callable(callback):
             raise TypeError(f"Callback should be a callable object not {type(callback).__name__}.")
+
+        # Assign the callback
         self.on_stop_callback = callback
 
     def on_stop(self):
@@ -106,7 +112,11 @@ class AutomationThread(threading.Thread):
 
     def start(self, *args, **kw):
         returned = super().start(*args, **kw)
+
+        # Call on stop event
         self.on_stop()
+
+        # Return the final returned value
         return returned
 
 
@@ -134,14 +144,14 @@ class Automation:
 
     def __init__(
         self,
-        callback: callable = None,
-        name: str = None,
+        callback: Optional[Callable] = None,
+        name: Optional[str] = None,
         threaded: bool = True,
         async_: bool = False,
         start_time: datetime.datetime | str = "immediate",
         schedules: int = 1,
-        interval: float | int = None,
-        description: str = None,
+        interval: Optional[float | int] = None,
+        description: Optional[str] = None,
     ):
         """
         Initialize the Automation class.
@@ -156,7 +166,6 @@ class Automation:
             interval (int | float): The time period in seconds between successive runs of the Automation.
             description (str, optional): A brief description of the Automation. Defaults to an empty string.
         """
-        self.__running_app = None
         self.__first_execution = False
         self.__execution_times = 0
         self.__started_at = None
@@ -200,11 +209,14 @@ class Automation:
         # start_time checks
         if isinstance(start_time, datetime.datetime):
             now = datetime.datetime.now()
+
             if start_time < now:
                 diff_dict: dict = datetime_difference(now, start_time)
                 diff = build_readable_date(diff_dict)
+
                 if diff == "Just now":
                     diff = "Less than a second"
+
                 raise AutomationError(
                     f'Start time for the automation "{self.__class__.__name__}" has already passed, difference: {diff}'
                 )
@@ -216,8 +228,8 @@ class Automation:
                 )
         else:
             if not start_time:
-                raise AutomationError(
-                    "Please provide start time for the automation.")
+                raise AutomationError("Please provide start time for the automation.")
+            
             raise AutomationError(
                 "Start time provided is not recognized, should be either a string or datetime object."
             )
@@ -236,6 +248,7 @@ class Automation:
         else:
             if not schedules:
                 raise AutomationError("Number of schedules required.")
+            
             raise AutomationError(
                 f"Number of shedules should an integer not {type(schedules).__name__}"
             )
@@ -287,7 +300,7 @@ class Automation:
             raise AutomationError(
                 "The automation was never started so the time it started cannot be given."
             )
-        return self.__started_at
+        return self.__started_at # type: ignore
 
     @property
     def finished_at(self) -> datetime.datetime:
@@ -297,10 +310,12 @@ class Automation:
         if not self.finished:
             if self.is_running:
                 raise AutomationError("Automation still running.")
+            
             raise AutomationError(
                 "The automation was never started so the time it finished cannot be given."
             )
-        return self.__finished_at
+        
+        return self.__finished_at # type: ignore
         
     @property
     def finished(self):
@@ -427,26 +442,6 @@ class Automation:
         Called before the main application termination.
         """
         pass
-        
-    def get_running_app(self):
-        """
-        Returns the main running application
-        """
-        if not self.__running_app:
-            raise AutomationError("Main running application is not yet set.")
-        return self.__running_app
-        
-    def set_running_app(self, app):
-        """
-        Set the main running application
-        """
-        from duck.app import App
-
-        if not isinstance(app, App):
-            raise AutomationError(
-                f"Invalid application type: '{type(app).__name__}'. Expected instance of 'duck.app.App'."
-            )
-        self.__running_app = app
 
     def start(self):
         """
@@ -466,15 +461,18 @@ class Automation:
         if self.threaded:
             # Use multithreading
             thread = self.get_thread()
+
             if thread.is_alive():
                 raise AutomationError(
                     "Automation is already running in another Thread, cannot start automation."
                 )
+            
             thread.start()
         
         elif self.async_:
             # Use asynchronous execution
             task = getattr(self, "_async_task", None)
+
             if task and not task.done():
               raise AutomationError(
                     "Automation is already running in another async Task, cannot start automation."
@@ -482,7 +480,7 @@ class Automation:
                 
             async def async_task_wrapper():
                 task = create_task(self._async_start())
-                self._async_task = task
+                self._async_task = task # type: ignore
             
             # Execute asynchronous task
             loop_manager = get_or_create_loop_manager(strictly_get=True, id="automations-eventloop-manager")
@@ -590,7 +588,7 @@ class Automation:
             self.__running = True
             self.__first_execution = True
             self.__started_at = datetime.datetime.now()
-            await convert_to_async_if_needed(self.on_start)()
+            await ensure_async(self.on_start)()
 
         async def on_finish_wrapper():
             """
@@ -599,7 +597,9 @@ class Automation:
             self.__running = False
             self.__finished = True
             self.__finished_at = datetime.datetime.now()
-            await convert_to_async_if_needed(self.on_finish)()
+
+            # Call on_finish event
+            await ensure_async(self.on_finish)()
 
         if self.schedules == -1:  # execute to infinite
             counter = 0
@@ -615,13 +615,21 @@ class Automation:
                     break
                     
                 # continue with execution
-                await convert_to_async_if_needed(self.on_pre_execute)()  # do some stuff before execution
-                await convert_to_async_if_needed(self.execute)()  # execute the automation
-                await convert_to_async_if_needed(self.on_post_execute)()  # do some stuff after execution
-                self.__executed = (True)  # set that the method has executed for the first time
+                await ensure_async(self.on_pre_execute)()  # do some stuff before execution
+                await ensure_async(self.execute)()  # execute the automation
+                await ensure_async(self.on_post_execute)()  # do some stuff after execution
+
+                # Update execution state
+                self.__executed = True  # set that the method has executed for the first time
+
+                # Increment execution counters
                 self.__execution_times += 1
+
+                # Increment the loop counter
                 counter += 1  # counter is more accurate on number of times the loop was run compared to __execution_times.
-                await asyncio.sleep(self.interval)  # sleep before next execution cycle
+
+                # Sleep for the specified interval before the next execution cycle
+                await asyncio.sleep(self.interval)
         else:
             for i in range(0, self.schedules):
                 if self.__force_stop or self.disable_execution:
@@ -634,12 +642,19 @@ class Automation:
                     break
                     
                 # continue with execution
-                await convert_to_async_if_needed(self.on_pre_execute)()  # do some stuff before execution
-                await convert_to_async_if_needed(self.execute)()  # execute the automation
-                await convert_to_async_if_needed(self.on_post_execute)()  # do some stuff after execution
-                self.__executed = (True)  # automation has executed for the first time
+                await ensure_async(self.on_pre_execute)()  # do some stuff before execution
+                await ensure_async(self.execute)()  # execute the automation
+                await ensure_async(self.on_post_execute)()  # do some stuff after execution
+
+
+                # Update execution state
+                self.__executed = True  # automation has executed for the first time
+
+                # Increment execution counters
                 self.__execution_times += 1
-                await asyncio.sleep(self.interval)  # sleep before next execution cycle
+
+                # Increment the loop counter
+                await asyncio.sleep(self.interval)
 
         # finished or stopped execution
         await on_finish_wrapper()

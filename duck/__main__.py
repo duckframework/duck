@@ -3,7 +3,6 @@
 Main entry to Duck command-line tool.
 """
 import os
-import sys
 import click
 import setproctitle
 
@@ -11,7 +10,7 @@ from duck.art import duck_art_small
 from duck.version import server_version
 from duck.logging import console
 
-from duck.cli.commands.collectstatic import CollectStaticCommand
+from duck.cli.commands.collectstatic import CollectStaticCommand, AsyncCollectStaticCommand
 from duck.cli.commands.makeproject import MakeProjectCommand
 from duck.cli.commands.makeblueprint import MakeBlueprintCommand
 from duck.cli.commands.django import DjangoCommand
@@ -74,11 +73,15 @@ def cli(ctx, version):
 
 @cli.command()
 @click.option('-y', '--skip-confirmation', is_flag=True, default=False, help="Skip confirmation prompts")
-def collectstatic(skip_confirmation):
+@click.option('-sync', '--no-async', is_flag=True, default=False, help="Use synchronous collectstatic command instead of async.")
+def collectstatic(skip_confirmation, no_async):
     """
     Collect static files from Blueprints' directories.
     """
-    CollectStaticCommand.main(skip_confirmation)
+    if no_async:
+        CollectStaticCommand.main(skip_confirmation)
+    else:
+        AsyncCollectStaticCommand.main(skip_confirmation)
 
 
 @cli.command(help="Create a Duck project")
@@ -129,6 +132,7 @@ def django(args):
 @click.option("-dj", "--use-django", is_flag=True, default=False, help="Run application along with Django server. This overrides setting USE_DJANGO in settings.py (optional)")
 @click.option("--is-reload", is_flag=True, default=False, help="Flag the application to be in a reload state. Usually set by DuckSightReloader.")
 @click.option("--workers", default=None, help="Number of workers to use. Parse 'auto' for optimum workers.")
+@click.option("--no-child-process", is_flag=True, default=False, help="Run the application in the current process instead of a child process. Useful for debugging.")
 def runserver(address, port, domain, settings, ipv6, file, use_django, is_reload, workers):
     """
     Run the development or production server.

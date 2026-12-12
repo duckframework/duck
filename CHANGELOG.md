@@ -7,18 +7,37 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ---
 
-## Unreleased
+## [2.5.0] - December 12, 2026
 
 ### Added
 
-- Nothing yet
+- Added decorator `prefetch_user` to `duck.contrib.auth.decorators` module. It tries to fetch and attach user object to HTTP request. You can use it on views that require optional user object.
+- Added function `server_domain` to `duck.shortcuts` module - this makes it easy to resolve the server domain.
+- Module `duck.utils.ipc` now support pipe usage for inter-process communication. It provides a simple interface for creating, reading from, and writing to named pipes (FIFOs) in a cross-platform manner.
+- You can now run automations in a separate process by setting `RUN_AUTOMATIONS_IN_NEW_PROCESS` to `True` in your settings. This allows for better isolation and resource management of automation tasks.
+- First step towards Duck's own ORM which will  use sqlalchemy under the hood.
+- `duck collectstatic` now asynchronous and you can disable this by running `duck collectstatic --no-async`
+- Added `duck.utils.memory` module for memory tracking, inspection and profiling utility for Python applications.
+- Added support for app supervision. By default, app is started in supervisor.
+- Added support for custom caching backend in `duck.utils.fileio`.
 
 ### Changed
 
+- Improved Duck's Welcome page with a more modern and user-friendly design, including better navigation and clearer information about the framework.
+- Moved the starting of background task managers to new module `duck.app.background` and removed `App.start_background_workers` as it is refactored to `duck.app.background.start_task_managers`.
+- `AutomationsDispatcher` nolonger accept `appliaction` argument, it's redundant and won't be able to be resolved nicely if automations are run in a new process.
+- `PersistentFileUpload` now saves automatically to mediafiles storage backend when `save()` or `async_save` is called and it even supports progress reporting when `onprogress` argument is provided.
+- Command `duck collectstatic` now collect staticfiles directly to configured storage backend.
+- Added `LocalStorage`, `S3Storage`, `CloudflareR2Storage` as storage backends at `duck.contrib.storage.backends`. All these have ability to report progress when saving data e.g, `0, ..., 40%, ..., 100%`.
+- `Blueprints` now support absolute/external static and template directories.
+- Changed default `Dashboard` blueprint name from `dashboard` to `duck-dashboard`.
 - `authenticate` now accepts a single explicit lookup field as a keyword (e.g. `email="..."`) and a keyword-only `explicit_username` flag to look up by the `username` field instead of `USERNAME_FIELD`; combining multiple identifiers raises `ValueError`.
 
 ### Fixed
 
+- Fixed security bug in lively naviagation which reused `request.user` object thus letting external updates (like update in admin dashboard) propagate on hard refresh rather than immediately.
+- Fixed `FileInput` component bugs.
+- Fixed bug in `duck.contrib.sync.smart_async` which created unused event loops.
 - Fixed `FileInput` component having a `Clickable` subclass which caused an error.
 
 ---

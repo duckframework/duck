@@ -1,15 +1,15 @@
 """
-**Duck** is a powerful, open-source, full-fledged Python-based **web server**, **framework**, and **reverse proxy** designed for building modern, customizable web applications — from small sites to large-scale platforms.
+*Duck* is a powerful, open-source, full-fledged Python-based *web server*, *framework*, and *reverse proxy* designed for building modern, customizable web applications — from small sites to large-scale platforms.
 
-With **Duck**, developers can quickly deploy secure, high-performance applications with minimal 
-configuration. Ideal for creating scalable, secure, and customizable **web solutions**, **Duck** 
+With *Duck*, developers can quickly deploy secure, high-performance applications with minimal 
+configuration. Ideal for creating scalable, secure, and customizable *web solutions*, *Duck* 
 streamlines the development process while ensuring top-notch security and performance.  
 
-> **Duck is not a small or mini web framework, it is a full-fledged framework which makes you do almost everything!**
+> *Duck is not a small or mini web framework, it is a full-fledged framework which makes you do almost everything!*
 
 ## Quick Start Example
 
-To start using Duck, initialize an ``App`` instance with your desired port and address, 
+To start using Duck, initialize an `App` instance with your desired port and address, 
 then run the application:
 
 ```py

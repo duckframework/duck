@@ -94,6 +94,8 @@ from typing import (
     Any,
 )
 
+from duck.contrib.sync import ensure_async
+from duck.utils.lazy import Lazy
 from duck.html.components import (
     Component,
     InnerComponent,
@@ -105,17 +107,12 @@ from duck.html.components.core.exceptions import UnknownEventError, EventAlready
 from duck.html.components.extensions import RequestNotFoundError
 from duck.html.components.lively import LivelyScripts
 from duck.html.components.script import Script
-from duck.html.components.container import Container
 from duck.html.components.progressbar import ProgressBar
 from duck.html.components.snackbar import Snackbar
 from duck.html.components.label import Label
 from duck.html.components.style import Style
-from duck.html.components.modal import Modal
-from duck.html.components.paragraph import Paragraph
 from duck.html.components.unsupported_browser import UnsupportedBrowserBanner
 from duck.html.components.theme import Theme
-from duck.contrib.sync import ensure_async
-from duck.utils.lazy import Lazy
 
 
 try:
@@ -461,7 +458,7 @@ class Page(InnerComponent):
             event_handler,
             sync_targets,
         )
-            
+        
         # Flag event bindings changed.
         self._event_bindings_changed = True
         
@@ -497,8 +494,10 @@ class Page(InnerComponent):
         Returns the event info in form: (event_handler, update_targets).
         """
         event_info = self._document_event_bindings.get(event, None)
+
         if not event_info:
             raise UnknownEventError(f"Event `{event}` is not bound to the page's document: {self}.")
+        
         return event_info
         
     def on_create(self):

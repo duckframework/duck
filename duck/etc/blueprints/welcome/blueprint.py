@@ -22,6 +22,12 @@ Welcome = Blueprint(
             name="index",
             methods=["GET"],
         ),
+        path(
+            "/favicon.ico",
+            views.favicon,
+            name="favicon",
+            methods=["GET"],
+        ),
     ],
     prepend_name_to_urls=False,
     enable_static_dir=True,

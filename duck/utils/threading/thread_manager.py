@@ -53,24 +53,29 @@ finally:
     manager.stop()
 ```
 """
+
 import os
 import time
-import logging
 import threading
 
 from typing import (
     Callable,
     Optional,
     Union,
-    Iterable,
 )
 
 from duck.exceptions.all import SettingsError
+from duck.utils.threading.patch import patch_threading
+
 
 try:
     from duck.logging import logger
 except SettingsError:
     from duck.logging import console as logger
+
+
+# Patch threading if not patched
+patch_threading()
 
 
 class HeartbeatUpdateNeverCalled(Exception):
@@ -140,9 +145,12 @@ class HeartbeatHealthCheck:
          """
          if not self._heartbeats:
              raise HeartbeatUpdateNeverCalled("Heartbeats are empty, meaning you may not be calling `update_heartbeat` in your child thread.")
+         
          last_beat = self._heartbeats.get(idx, 0)
+         
          if time.time() - last_beat > self.heartbeat_timeout:
              return False  # Too long since last heartbeat
+         
          return True    
         
     def __call__(self, thread: threading.Thread, idx: int) -> bool:
@@ -198,7 +206,7 @@ class WorkerThreadManager:
         num_workers: int,
         args_fn: Optional[Callable[[int], tuple]] = None,
         worker_name_fn: Optional[Callable[[int], str]] = None,
-        health_check_fn: Optional[Union[Callable[[threading.Thread], bool], HeartbeatHealthCheck]] = None,
+        health_check_fn: Optional[Union[Callable[[threading.Thread, int], bool], HeartbeatHealthCheck]] = None,
         restart_timeout: Union[int, float] = 5,
         enable_logs: bool = True,
         verbose_logs: bool = True,
@@ -208,22 +216,48 @@ class WorkerThreadManager:
     ):
         """
         Args:
-            worker_fn (Callable): Function executed by each worker thread.
-            num_workers (int): Number of worker threads to start.
-            args_fn (Optional[Callable]): Callable (idx) => tuple for args per worker.
-            worker_name_fn (Optional[Callable]): Callable (idx) => str; worker thread name.
-            health_check_fn (Optional[Union[Callable[[threading.Thread], bool], HeartbeatHealthCheck): Callable (Thread) => bool: Function to check health; must return True if worker healthy, False otherwise. 
+            worker_fn (Callable):
+                Function executed by each worker thread.
+
+            num_workers (int):
+                Number of worker threads to start.
+
+            args_fn (Optional[Callable]):
+                Callable (idx) => tuple for args per worker.
+                If not provided, an empty tuple is used.
+
+            worker_name_fn (Optional[Callable]):
+                Callable (idx) => str; worker thread name.
+                If not provided, a default name is used.
+
+            health_check_fn (Optional[Union[Callable[[threading.Thread, int], bool], HeartbeatHealthCheck]]):
+                Callable (Thread) => bool: Function to check health; must return True if worker healthy, False otherwise. 
                 You can just supply `HeartbeatHealthCheck` object instead to use heartbeat health check.
-            restart_timeout (int|float): Seconds to wait before restart on thread death.
-            enable_logs (bool): Enable info/warning logging.
-            verbose_logs (bool): Enable full exception trace logs.
-            enable_monitoring (bool): Start monitor thread automatically.
-            thread_stop_timeout (Optional[float]): Maximum seconds to wait for worker to stop. Will be parsed to `join()` method.
-            daemon (bool): Whether to start daemon threads. Defaults to False.
+                If not provided, a default value of 5 seconds is used.
+
+            restart_timeout (int|float):
+                Seconds to wait before restart on thread death.
+
+            enable_logs (bool):
+                Enable info/warning logging.
+
+            verbose_logs (bool):
+                Enable full exception trace logs.
+                If not provided, a default value of True is used.
+
+            enable_monitoring (bool):
+                Start monitor thread automatically.
+                If not provided, a default value of True is used.
+
+            thread_stop_timeout (Optional[float]):
+                Maximum seconds to wait for worker to stop. Will be parsed to `join()` method.
+
+            daemon (bool):
+                Whether to start daemon threads. Defaults to False.
         """
         self.worker_fn = worker_fn
         self.num_workers = num_workers
-        self.args_fn = args_fn or (lambda idx: ())
+        self.args_fn = args_fn or (lambda _: ())
         self.worker_name_fn = worker_name_fn or (lambda idx: f"worker-{idx}")
         self.health_check_fn = health_check_fn
         self.restart_timeout = restart_timeout
@@ -252,25 +286,22 @@ class WorkerThreadManager:
 
         for i in range(self.num_workers):
             args = self.args_fn(i)
-            args = (i, *args) if isinstance(args, Iterable) else (i, args) # Always include index in args
-            
-            if len(args) == 2:
-                if args[1] is None:
-                    args = (i, )
-            
-            if isinstance(self.health_check_fn, HeartbeatHealthCheck):
-                # Parse HeartbeatHealthCheck object in worker_fn
-                args = list(args)
-                args.insert(1, self.health_check_fn) 
             
             # Start the child thread
             name = self.worker_name_fn(i)
+
+            # Create thread
             t = threading.Thread(
                 target=self.worker_fn_wrapper,
                 args=args,
                 name=name,
+                daemon=self.daemon,
             )
+
+            # Start the thread
             t.start()
+
+            # Append to worker threads list
             self.worker_threads.append(t)
             
         if self.enable_monitoring:
@@ -326,23 +357,17 @@ class WorkerThreadManager:
         """
         with self.worker_locks[idx]:
             old_t = self.worker_threads[idx]
+
             if old_t.is_alive():
                 old_t.join(timeout=5)
                 
             # Start new thread
             args = self.args_fn(idx)
-            args = (idx, *args) if isinstance(args, Iterable) else (idx, args) # Always include index in args
-            if len(args) == 2:
-                if args[1] is None:
-                    args = (idx, )
-                    
-            if isinstance(self.health_check_fn, HeartbeatHealthCheck):
-                # Parse HeartbeatHealthCheck object in worker_fn
-                args = list(args)
-                args.insert(1, self.health_check_fn) 
             
-            # Start the child thread
+            # Resolve worker name
             name = self.worker_name_fn(idx)
+
+            # Create new thread
             new_t = threading.Thread(
                 target=self.worker_fn_wrapper,
                 args=args,
@@ -350,8 +375,10 @@ class WorkerThreadManager:
                 daemon=self.daemon,
             )
             
-            # Start and update worker threads
+            # Start new thread
             new_t.start()
+
+            # Replace old thread with new thread in the list
             self.worker_threads[idx] = new_t
             
             # Log something if logs enabled.
@@ -367,13 +394,27 @@ class WorkerThreadManager:
         Non-blocking for main thread.
         """
         time.sleep(2) # Sleep a little
+
+        # Initialize heartbeat never called counter
         heartbeat_never_called_counter = 0
         
         while self.running:
             try:
+                if os.getenv("DUCK_SUPERVISOR_RESTARTING", "false") == "true":
+                    break
+                
                 for idx, t in enumerate(list(self.worker_threads)):
+                    if os.getenv("DUCK_SUPERVISOR_RESTARTING", "false") == "true":
+                        break
+                    
+                    # Continue
                     healthy = t.is_alive()
+                    unhealthy_msg = f"Detected dead worker thread {t.name}, restarting..."
+
                     if healthy and self.health_check_fn:
+                        # Thread is alive so the default unhealthy msg must explicitly say worker unhealthy
+                        unhealthy_msg = f"Detected unhealthy worker thread {t.name}, restarting..."
+
                         try:
                             healthy = self.health_check_fn(t, idx)
                         except HeartbeatUpdateNeverCalled as e:
@@ -382,12 +423,17 @@ class WorkerThreadManager:
                             if self.enable_logs and heartbeat_never_called_counter > 0:
                                 # Don't log first error of this type, give .
                                 logger.log(f"Exception during health_check_fn: {e}", level=logger.WARNING)
+
                                 if self.verbose_logs:
                                     logger.log_exception(e)
                                     
-                            # Wait for heartbeat_timeout and continue
+                            # Increment heartbeat_never_called_counter to avoid logging first error of this type
                             heartbeat_never_called_counter += 1
+
+                            # Wait for heartbeat_timeout and continue
                             time.sleep(self.health_check_fn.heartbeat_timeout)
+
+                            # Continue to the next iteration
                             continue
                              
                         except (KeyboardInterrupt, BrokenPipeError):
@@ -396,21 +442,28 @@ class WorkerThreadManager:
                             
                         except Exception as e:
                             healthy = False
+
                             if self.enable_logs:
                                 logger.log(f"Exception during health_check_fn: {e}", level=logger.WARNING)
+
                                 if self.verbose_logs:
                                     logger.log_exception(e)
+
+                            # Wait for a bit
                             time.sleep(2)
+
+                            # Continue to the next iteration
                             continue
                              
                     # Thread is not healthy
                     if not healthy:
                         if self.enable_logs:
-                            logger.log(
-                                f"Detected unhealthy/dead worker {t.name}, restarting...",
-                                level=logger.WARNING,
-                            )
+                            logger.log(unhealthy_msg, level=logger.WARNING)
+
+                        # Restart the worker thread
                         self._restart_worker(idx)
+
+                        # Sleep for restart_timeout before checking again
                         time.sleep(self.restart_timeout)
                 
                 # Sleep a little
@@ -418,7 +471,8 @@ class WorkerThreadManager:
                 
             except Exception as e:
                 if self.enable_logs:
-                    logger.log(f"Error in monitor loop: {e}", level=logger.WARNING)
+                    logger.log_raw(f"Error in monitor loop: {e}", level=logger.WARNING)
+
                     if self.verbose_logs:
                         logger.log_exception(e)
                         
@@ -428,9 +482,11 @@ class WorkerThreadManager:
         Each dict contains (name, alive).
         """
         status = []
+
         for i, t in enumerate(self.worker_threads):
             status.append({
                 "name": t.name,
                 "alive": t.is_alive()
             })
+
         return status

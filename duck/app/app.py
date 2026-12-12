@@ -10,13 +10,14 @@ This module provides the core application class, `App`, for setting up and runni
 - **Port Management**: Ensures that application ports are available.
 - **Signal Handling**: Gracefully handles termination signals (e.g., `Ctrl+C`) for clean shutdown.
 """
+
 import re
 import os
 import sys
 import json
+import threading
 import time
 import signal
-import threading
 import setproctitle
 import multiprocessing
 
@@ -24,7 +25,6 @@ from typing import (
     Optional,
     Dict,
     Any,
-    Union,
     Callable,
 )
 from concurrent.futures import Future
@@ -34,18 +34,16 @@ from duck.settings.loaded import SettingsLoaded
 from duck.exceptions.all import (
     SSLError,
     ApplicationError,
-    SettingsError,
 )
 from duck.http.core.httpd.servers import HTTPServer
 from duck.logging import logger
 from duck.meta import Meta
 from duck.csp import csp_nonce_flag
 from duck.env import get_project_name
-from duck.version import version
-from duck.utils.lazy import Lazy
-from duck.utils.asyncio.eventloop import get_or_create_loop_manager
-from duck.utils.threading.threadpool import get_or_create_thread_manager
 from duck.app.base import BaseApp
+from duck.app.supervisor import in_supervised_mode, run_supervised_app
+from duck.app.runners import (start_https_redirect_app, start_automations_dispatcher)
+from duck.utils.xsocket import xsocket
 
 
 class App(BaseApp):
@@ -54,6 +52,7 @@ class App(BaseApp):
     """
     DEFAULT_ADDR = "localhost"
     DEFAULT_PORT = 8000
+    SHUTDOWN_TIMEOUT = 2.0 if SETTINGS["DEBUG"] else 15.0
     
     __instances__ = 0
     __mainapp__ = None
@@ -61,15 +60,19 @@ class App(BaseApp):
     def __init__(
         self,
         name: Optional[str] = None,
-        
+        *,
+
         # Network configuration
         addr: str = DEFAULT_ADDR,
         port: int = DEFAULT_PORT,
         domain: Optional[str] = None,
         server_url: Optional[str] = None,
         uses_ipv6: bool = False,
+        enable_https: bool = SETTINGS['ENABLE_HTTPS'],
+        server_sock: Optional[xsocket] = None,
     
         # Process configuration
+        must_set_process_name: bool = True,
         process_name: Optional[str] = None,
         workers: Optional[int] = None,
         force_worker_processes: bool = False,
@@ -83,10 +86,14 @@ class App(BaseApp):
         start_bg_eventloop_if_wsgi: bool = True,
         disable_signal_handler: bool = False,
         disable_ipc_handler: bool = False,
+        must_register_ports: bool = True,
+        one_instance: bool = True,
+        init_runtime_executor: bool = True,
     
         # Development / internal flags
         no_checks: bool = False,
         skip_setup: bool = False,
+        server_logs: bool = True,
         events: Optional[Dict[str, Optional[Callable]]] = None,
     ) -> None:
         """
@@ -97,7 +104,7 @@ class App(BaseApp):
         
         Args:
             name:
-                Optional application name.
+                Optional application name. Maybe used for logging, process identification, and other runtime purposes.
                 
             addr:
                 Address or hostname to bind the server to.
@@ -114,7 +121,16 @@ class App(BaseApp):
             
             uses_ipv6:
                 Whether to use IPv6 networking.
-        
+            
+            enable_https:
+                Whether to enable HTTPS. Defaults to the value in `SETTINGS['ENABLE_HTTPS']`.
+            
+            server_sock:
+                Optional socket to use for the server. Will be used instead of creating a new socket if provided.
+
+            must_set_process_name:
+                Whether to set the process name.
+
             process_name:
                 Optional process name used for runtime identification.
         
@@ -130,7 +146,15 @@ class App(BaseApp):
         
             disable_ipc_handler:
                 Whether to disable the internal IPC handler.
-        
+            
+            must_register_ports:
+                Whether to register the app's port as occupied. Defaults to True.
+            
+            one_instance:
+                Whether to enforce a single main application instance per process.
+                Defaults to True. If False, multiple main application instances
+                can be created, but this is not recommended.
+
             start_bg_eventloop_if_wsgi:
                 Whether to start a background asyncio event loop when running
                 in a WSGI environment. This allows async protocols such as
@@ -161,8 +185,17 @@ class App(BaseApp):
                 Whether to use worker processes instead of threads for the
                 HTTPS redirect server.
         
+            server_logs:
+                Whether to enable console logs for the main HTTP server.
+                Defaults to True.
+
             events: 
                 Events to handle e.g. {"on_start": some_callable}. Defaults to None.
+
+            init_runtime_executor:
+                Whether to initialize the runtime executor for concurrent tasks.
+                Defaults to True. If False, the runtime executor must be initialized
+                manually before starting the application.
             
         Raises:
             ApplicationError:
@@ -178,17 +211,19 @@ class App(BaseApp):
               alive and coordinated correctly.
         """
         from duck.utils.threading.threadpool import get_or_create_thread_manager
-        from duck.app.microapp import HttpsRedirectMicroApp
         
         # Runtime behavior
         self.skip_setup = skip_setup
         self.disable_signal_handler = disable_signal_handler
         self.disable_ipc_handler = disable_ipc_handler
         self.start_bg_eventloop_if_wsgi = start_bg_eventloop_if_wsgi
-        
+        self.must_register_ports = must_register_ports
+        self.one_instance = one_instance
+
         # Process configuration
-        self.project_name = self.normalize_process_name(get_project_name())
-        self.process_name = process_name or f"duck-server[{self.project_name}]"
+        self.project_name = get_project_name()
+        self.must_set_process_name = must_set_process_name
+        self.process_name = self.normalize_process_name(process_name or f"duck-server.{name or self.project_name}")
         
         # Django configuration
         self.use_django = SETTINGS["USE_DJANGO"]
@@ -206,24 +241,23 @@ class App(BaseApp):
         
         # Automation configuration
         self.run_automations = SETTINGS["RUN_AUTOMATIONS"]
+        self.run_automations_in_new_process = SETTINGS.get("RUN_AUTOMATIONS_IN_NEW_PROCESS", False)
 
-        # Runtime objects
-        self.automations_dispatcher = None
-        self.ducksight_reloader = None
-        self.https_redirect_app = None
-        
         # Concurrent futures / threads
         self.server_future = None
         self.django_server_future = None
         self.automations_dispatcher_future = None
-        self.ducksight_reloader_thread = None
+        self.automations_dispatcher_process = None # If run_automations_in_new_process is True
         
         # Child processes
         self.https_redirect_process = None
         
         # Runtime executor
-        self.runtime_executor = get_or_create_thread_manager(id="app-runtime-executor")
-        
+        self.runtime_executor = None
+
+        if init_runtime_executor:
+            self.runtime_executor = get_or_create_thread_manager(id="app-runtime-executor")
+            
         # Super initialize
         super().__init__(
             name=name,
@@ -232,30 +266,13 @@ class App(BaseApp):
             domain=domain,
             server_url=server_url,
             uses_ipv6=uses_ipv6,
-            enable_https=SETTINGS['ENABLE_HTTPS'],
+            enable_https=enable_https,
             no_checks=no_checks,
             workers=workers,
             force_worker_processes=force_worker_processes,
             events=events,
+            must_register_ports=self.must_register_ports,
         )
-        
-        # HTTPS redirect app
-        if self.https_redirect:
-            self.https_redirect_app = HttpsRedirectMicroApp(
-                server_url=self.server_url,
-                addr=self.https_redirect_addr,
-                port=self.https_redirect_port,
-                domain=self.domain,
-                uses_ipv6=self.uses_ipv6,
-                enable_https=False,
-                no_logs=not self.https_redirect_logs,
-                workers=self.https_redirect_workers,
-                force_worker_processes=self.https_redirect_force_worker_processes,
-                events={"on_start": lambda *_: setattr(self.https_redirect_process_running_state, 'value', int(self.https_redirect_app.server.running))}
-            )
-            
-            # Set HTTPS redirect state.
-            self.https_redirect_process_running_state = multiprocessing.Value("i", 0)
         
         # Main HTTP server
         self.server = HTTPServer(
@@ -264,21 +281,24 @@ class App(BaseApp):
             domain=self.domain,
             uses_ipv6=self.uses_ipv6,
             enable_ssl=self.enable_https,
-            no_logs=False,
+            no_logs=not server_logs,
             workers=self.workers,
             force_worker_processes=self.force_worker_processes,
+            sock=server_sock,
         )
         
         # Process setup
-        self.set_process_name()
+        if self.must_set_process_name:
+            self.set_process_name()
         
         # Main app singleton guard
-        if type(self).__instances__ > 0:
+        if type(self).__instances__ > 0 and self.one_instance:
             raise ApplicationError(
                 "Application limit reached: only one main application is permitted. "
                 "Use MicroApp for additional services or sub-applications."
             )
         
+        # Increment instance count and set main app reference
         type(self).__instances__ += 1
         type(self).__mainapp__ = self
 
@@ -298,85 +318,6 @@ class App(BaseApp):
             raise ApplicationError("Main application not set, there is no running application.")
         return cls.__mainapp__
         
-    @staticmethod
-    def start_background_workers(
-        application: BaseApp,
-        start_request_handling_threadpool_manager,
-        start_request_handling_eventloop_manager,
-        start_component_threadpool_manager: bool = True,
-        start_automations_eventloop_manager: bool = False,
-        recreate_managers: bool = False,
-    ):
-        """
-        Starts or restarts background workers, e.g. `AsyncioLoopManager` & `ThreadPoolManager`.
-        
-        Args:
-            application (BaseApp): The target application.
-            start_request_handling_threadpool_manager (bool): Whether to start request handling threadpool in `WSGI` environment. This is only valid in WSGI environment only.
-            start_request_handling_eventloop_manager (bool): Whether to start asyncio event loop either in `WSGI` or `ASGI` environment.
-            start_component_threadpool_manager (bool): Whether to start the background threadpool manager for HTML components rendering, assistance, etc. Defaults to True.
-            start_automations_eventloop_manager (bool): Whether to start a dedicated event loop for running automations. Defaults to False.
-            recreate_managers (bool): Whether to recreate managers for the current thread and all it's descendents. Defaults to False.
-                This argument doesn't affect argument `start_automations_eventloop_manager`. Argument `recreate_managers` only applies to 
-                every other manager except the automations eventloop manager.
-            
-        Notes:
-        - This is usually useful when starting new worker processes/threads.
-        - Use methods `get_or_create_loop_manager` and `get_or_create_thread_manager` to create new managers before this function if 
-          new managers are needed.
-        - This only focus on default `AsyncioLoopManager` & `ThreadPoolManager`.
-        - The thread manager is only run in `WSGI` mode but loop manager can be run in any environment (ASGI or WSGI).
-         """
-        from duck.utils.threading import get_max_workers
-        from duck.setup import set_asyncio_loop
-        
-        async_ = SETTINGS['ASYNC_HANDLING']
-        start_bg_eventloop_if_wsgi = getattr(application, "start_bg_eventloop_if_wsgi", True)
-        max_threadpool_workers = get_max_workers()
-        
-        if async_ and start_request_handling_threadpool_manager:
-            raise ApplicationError("Argument 'start_request_handling_threadpool_manager' can only be True in a WSGI environment.")
-        
-        if not async_ and start_request_handling_eventloop_manager and not start_bg_eventloop_if_wsgi:
-            raise ApplicationError("Argument 'start_request_handling_threadpool_manager' can only be True if app's `start_bg_eventloop_if_wsgi` is set to True.")
-            
-        if multiprocessing.parent_process() is not None:
-            # Not in main process; this is a child process.
-            # Reset asyncio event loop
-            set_asyncio_loop()
-        
-        # This block is not affected by recreate managers.
-        if start_automations_eventloop_manager:
-            loop_manager = get_or_create_loop_manager(id="automations-eventloop-manager")
-            loop_manager.start() # Do not restrict task types for automations
-        
-        # Start component threadpool manager    
-        if start_component_threadpool_manager:
-            component_threadpool_manager = get_or_create_thread_manager(id="component-threadpool-manager", force_create=recreate_managers)
-            component_threadpool_manager.start(
-                task_type="component-task", # Restrict task to only `component-task` type.
-                max_workers=int(max_threadpool_workers / 2),
-                daemon=True,
-                thread_name_prefix="component-task",
-            )
-            
-        # In WSGI environment
-        if not async_:
-            if start_request_handling_threadpool_manager:
-                # Start request handling threadpool
-                request_handling_threadpool_manager = get_or_create_thread_manager(id="request-handling-threadpool-manager", force_create=recreate_managers)
-                request_handling_threadpool_manager.start(
-                    task_type="request-handling-task", # Restrict task to only `request-handling-task` type.
-                    max_workers=max_threadpool_workers,
-                    daemon=True,
-                    thread_name_prefix="request-handling-task",
-                )
-            
-        # In any environment WSGI/ASGI
-        if start_request_handling_eventloop_manager:
-            request_handling_loop_manager = get_or_create_loop_manager(id="request-handling-eventloop-manager", force_create=recreate_managers)
-            request_handling_loop_manager.start(task_type="request-handling-task") # Restrict to only request handling tasks
-                
     @staticmethod
     def check_ssl_credentials():
         """
@@ -464,8 +405,10 @@ class App(BaseApp):
 
             # If we reached here, a response has been received
             return True
-        except Exception:
-            pass
+        
+        except Exception as e:
+            logger.log_exception(e)
+
         return False
 
     @property
@@ -478,12 +421,11 @@ class App(BaseApp):
         """
         if self.https_redirect_process:
             if self.https_redirect_process.is_alive():
-                return bool(self.https_redirect_process_running_state.value)
+                return True
             else:
                 return False
-        else:
-            return self.https_redirect_app.server.running
-               
+        return False
+        
     def register_ports(self):
         """
         Register occupied ports.
@@ -542,16 +484,62 @@ class App(BaseApp):
         """
         signal.signal(signal.SIGINT, self.handle_signal)
         signal.signal(signal.SIGTERM, self.handle_signal)
-        
-    def handle_signal(self, sig, frame):
-        """
-        Method for handling process signals.
 
-        Signals:
-        - `SIGINT` (Ctrl-C), `SIGTERM` (Terminate): Quits the server/application.
+        # SIGBREAK is the reload signal on Windows, SIGUSR1 on POSIX.
+        reload_signal = getattr(signal, "SIGBREAK", None) or getattr(signal, "SIGUSR1", None)
+
+        if reload_signal:
+            signal.signal(reload_signal, self.handle_signal)
+
+    def handle_signal(self, sig, _):
         """
-        if sig in [signal.SIGINT, signal.SIGTERM]:
-            self.stop(wait_for_runtime_executor_shutdown=False)
+        Starts a clean shutdown once, ignoring repeated signals.
+
+        Notes:
+            The reload signal shuts down quietly. Other signals log the exit message.
+        """
+        if getattr(self, "shutting_down", False):
+            return
+
+        # Mark the app as shutting down to prevent repeated signal handling.
+        self.shutting_down = True
+
+        # Catch the reload signal to avoid logging a shutdown message.
+        reload_signal = getattr(signal, "SIGBREAK", None) or getattr(signal, "SIGUSR1", None)
+
+        threading.Thread(
+            target=self.shutdown_and_exit,
+            kwargs={"log_to_console": sig != reload_signal},
+            daemon=True,
+        ).start()
+
+    def shutdown_and_exit(self, log_to_console: bool = True):
+        """
+        Stops the app, waiting for the executor, then ends the process.
+
+        Args:
+            log_to_console (bool): Whether to log the exit message.
+        """
+        watchdog = threading.Timer(self.SHUTDOWN_TIMEOUT, lambda: os._exit(1))
+        watchdog.daemon = True
+        watchdog.start()
+
+        # Stop the app and wait for the runtime executor to finish.
+        self.stop(
+            log_to_console=log_to_console,
+            no_exit=True,
+            wait_for_runtime_executor_shutdown=True,
+        )
+
+        # Stop the watchdog and exit cleanly.
+        try:
+            watchdog.cancel()
+
+        except Exception:
+            pass
+
+        finally:
+            os._exit(0)
             
     def handle_ipc_messages(self):
         """
@@ -562,7 +550,7 @@ class App(BaseApp):
         """
         from duck.utils import ipc
         
-        with ipc.get_reader() as reader:
+        with ipc.get_reader(delete_on_close=True) as reader:
             with ipc.get_writer() as writer:
                 # Clear IPC writer file
                 writer.write_message("")  # Clear ipc shared file
@@ -573,9 +561,9 @@ class App(BaseApp):
                 
                 if message:
                     if any({message.lower() == i for i in ["bye", "quit", "exit"]}):
-                        self.stop()
+                        self.shutdown_and_exit()
                         break
-                                
+                        
                 # Simulate some delay
                 time.sleep(1)
                 
@@ -639,50 +627,22 @@ class App(BaseApp):
         Args:
             log_message (bool): Whether to log something before starting the micro app.
         """
-        def start_https_redirect(process_safe_running_state: multiprocessing.Value):
-            """
-            Starts app for redirecting non encrypted traffic to main app using https.
-            """
-            p = multiprocessing.current_process()
-            
-            # Set process name.
-            setproctitle.setproctitle(p.name)
-            
-            # Register signal handler
-            signal.signal(signal.SIGINT, lambda *a: self.https_redirect_app.stop())
-            
-            # Restart background workers
-            # Recreate managers recreates and attaches new managers fot the current 
-            # thread and all its descendents.
-            
-            # Restart only request handling threadpool/eventloop manager
-            _async = SETTINGS['ASYNC_HANDLING']
-            start_bg_eventloop_if_wsgi = getattr(self, "start_bg_eventloop_if_wsgi", True)
-            start_eventloop = _async or (not _async and start_bg_eventloop_if_wsgi)
-            
-            App.start_background_workers(
-                self,
-                start_request_handling_threadpool_manager=not _async,
-                start_request_handling_eventloop_manager=start_eventloop,
-                start_component_threadpool_manager=False,
-                start_automations_eventloop_manager=False,    
-                recreate_managers=True,
-            )
-            
-            # Start the microapp
-            self.https_redirect_app.run(run_forever=True) # This is blocking; run_forever=True is blocking.
-            
+        
         if self.https_redirect:
             # Start HTTP redirect process
             if not self.https_redirect_process or not self.https_redirect_process.is_alive():
-                self.https_redirect_process = multiprocessing.Process(
-                    target=start_https_redirect,
-                    name="duck-https-redirect-server",
-                    args=(self.https_redirect_process_running_state, ),
+                self.https_redirect_process = start_https_redirect_app(
+                    in_new_process=True,
+                    process_name=f"duck-https-redirect-server",
+                    server_url=self.server_url,
+                    addr=self.https_redirect_addr,
+                    port=self.https_redirect_port,
+                    domain=self.domain,
+                    uses_ipv6=self.uses_ipv6,
+                    logs=self.https_redirect_logs,
+                    workers=self.https_redirect_workers,
+                    force_worker_processes=self.https_redirect_force_worker_processes,
                 )
-                
-                # Start the HTTPS redirect process
-                self.https_redirect_process.start()
                 
                 # Log something if applicable.
                 if log_message:
@@ -698,64 +658,25 @@ class App(BaseApp):
         Args:
             log_message (bool): Whether to log something before starting the micro app.
         """
-        def start_automations_dispatcher():
-            """
-            Starts automations dispatcher for running and managing automations on runtime.
-            """
-            if not self.automations_dispatcher:
-                self.automations_dispatcher = SettingsLoaded.AUTOMATION_DISPATCHER(self)
-            
-            if log_message:
-                automations_dispatcher_name = self.automations_dispatcher.__class__.__name__
-                logger.log(
-                    f"Running all automations with {automations_dispatcher_name}",
-                    level=logger.DEBUG,
-                )
-                
-            for trigger, automation in SettingsLoaded.AUTOMATIONS:
-                # Register trigger and automation
-                self.automations_dispatcher.register(trigger, automation)
-            
-            # Start automations dispatcher
-            self.automations_dispatcher.start()
-                
         if self.run_automations:
             # Submit task to the pool
-            if not self.automations_dispatcher_future or not self.automations_dispatcher_future.running():
-                self.automations_dispatcher_future = self.runtime_executor.submit_task(start_automations_dispatcher)
-                        
-    def start_ducksight_reloader(self):
-        """
-        Starts the DuckSight Reloader for reloading app on file modifications, deletions, etc.
-        
-        Notes:
-        - Unlike other tasks like starting Duck server, HTTPS redirect server, etc which will be run by the app's `runtime_executor`,
-          this runs in an independant background thread with `daemon=True`.
-        """
-        from duck.contrib.reloader.ducksight import DuckSightReloader
-        
-        # Note: Production server should not be restarted at any point only start duck sight reloader on DEBUG
-        def start_reloader():
-            """
-            Start the app's reloader.'
-            """
-            if not self.ducksight_reloader:
-                self.ducksight_reloader = DuckSightReloader(SETTINGS['BASE_DIR'])
-            self.ducksight_reloader.run()
+            if self.run_automations_in_new_process:
+                if not self.automations_dispatcher_process or not self.automations_dispatcher_process.is_alive():
+                    self.automations_dispatcher_process = start_automations_dispatcher(
+                        log_message=log_message,
+                        start_automations_eventloop_manager=True,
+                        in_new_process=True,
+                        process_name=f"duck-automations",
+                    )
+            else:
+                if not self.automations_dispatcher_future or not self.automations_dispatcher_future.running():
+                    self.automations_dispatcher_future = self.runtime_executor.submit_task(start_automations_dispatcher)
             
-        if SETTINGS["DEBUG"] and SETTINGS['AUTO_RELOAD']:
-            if not self.ducksight_reloader_thread or not self.ducksight_reloader_thread.is_alive():
-                if not self.ducksight_reloader_thread:
-                    self.ducksight_reloader_thread = threading.Thread(target=start_reloader)
-                self.ducksight_reloader_thread.start()
-                            
     def get_runtime_futures(self) -> Dict[str, Optional[Future]]:
         """
         Returns a dictionary of all application runtime concurrent futures.
-        
-        Notes:
-        - The `DuckSightReloader` task is run on an independent thread, so no future for it will be included.
         """
+
         return {
             "duck_server": self.server_future,
             "automations_dispatcher": self.automations_dispatcher_future,
@@ -776,10 +697,13 @@ class App(BaseApp):
             log_to_console (bool): Whether to an exit message log to console.
             wait (bool): Whether to wait for termination. Defaults to True but with a timeout.
         """
-        self.server.stop_server(log_to_console=log_to_console, wait=wait)
-        
+        # Waiting for server termination may be slow, so we don't wait here.
+        # Also, waiting is causing a small issue where final stop messsage is not being logged because of worker thread/process join() method.
+        self.server.stop_server(log_to_console=log_to_console, wait=False)
+
         if (
-            stop_https_redirect_server and self.https_redirect_process
+            stop_https_redirect_server
+            and self.https_redirect_process
             and self.https_redirect_process.is_alive()
         ):
             
@@ -789,13 +713,12 @@ class App(BaseApp):
             if wait:
                 # Wait for termination
                 self.https_redirect_process.join(1)
-    
+                
     def stop(
         self,
         log_to_console: bool = True,
         no_exit: bool = False,
         dispatch_pre_stop_event: bool = True,
-        kill_ducksight_reloader: bool = True,
         wait_for_runtime_executor_shutdown: bool = True,
         close_log_file: bool = True,
     ):
@@ -803,18 +726,25 @@ class App(BaseApp):
         Stops the application and terminates the whole program.
 
         Args:
-            no_exit (bool): Whether to terminate everything but keep the program running.
-            log_to_console (bool): Whether to log an exit message.
-            dispatch_pre_stop_event (bool): Whether to call method `on_pre_stop`. Defaults to True.
-            kill_ducksight_reloader (bool): This attempts to kill the `DuckSightReloader`. Useful if `no_exit=True`,
-            wait_for_runtime_executor_shutdown (bool): Whether to wait for the runtime executor to complete shutdown. 
-                                                                                            This mean waiting for current tasks to finish/cancel.
-                                                                                            This is only used if argument `no_exit=True` else it is automatically `False`.
-            close_log_file (bool): Whether to close the log file. Defaults to True.
+            no_exit (bool):
+                Whether to terminate everything but keep the program running.
+
+            log_to_console (bool):
+                Whether to log an exit message.
+
+            dispatch_pre_stop_event (bool):
+                Whether to call method `on_pre_stop`. Defaults to True.
+
+            wait_for_runtime_executor_shutdown (bool):
+                Whether to wait for the runtime executor to complete shutdown. 
+                This mean waiting for current tasks to finish/cancel.
+                This is only used if argument `no_exit=True` else it is automatically `False`.
+
+            close_log_file (bool):
+                Whether to close the log file. Defaults to True.
         """
-        if "--is-reload" in sys.argv:
-            log_to_console = False
-            
+        from duck.automation.dispatcher import AutomationDispatcher
+
         def stop_future(future):
             """
             Stops a running running future safely.
@@ -829,19 +759,28 @@ class App(BaseApp):
         if dispatch_pre_stop_event:
             # Dispatch pre stop event.
             self.dispatch_event("on_pre_stop")
+
+        # Log a blank line
+        if log_to_console:
+            logger.log_raw("")
         
         try:
             # Close the session storage connector in new thread
             SettingsLoaded.SESSION_STORAGE_CONNECTOR.close()
+
         except Exception as e:
-            logger.log_raw('\n')
+            logger.log_raw('')
             logger.log(f"Error closing session storage: {e}", level=logger.WARNING)
+
+        # Send stop signal to automations dispatcher
+        AutomationDispatcher.send_stop_signal()
 
         try:
             # Stop all started servers
             self.stop_servers(log_to_console=log_to_console, wait=wait_for_runtime_executor_shutdown if no_exit else False)
+
         except Exception as e:
-            logger.log_raw('\n')
+            logger.log_raw('')
             logger.log(f"Error stopping servers: {e}", level=logger.ERROR)
             
             if SETTINGS['DEBUG']:
@@ -849,22 +788,21 @@ class App(BaseApp):
                 
         # Try cancel other cancelable components.
         if self.run_automations:
-            try:
-                self.automations_dispatcher.stop()
-            except Exception as e:
-                logger.log_exception(e)
-        
-        # Try cancel other cancelable components.
-        if SETTINGS['DEBUG'] and SETTINGS['AUTO_RELOAD'] and kill_ducksight_reloader:
-            try:
-                self.ducksight_reloader.stop() if self.ducksight_reloader else None
-            except Exception as e:
-                logger.log_exception(e)
-                
+            if self.run_automations_in_new_process:
+                if self.automations_dispatcher_process and self.automations_dispatcher_process.is_alive():
+                    try:
+                        self.automations_dispatcher_process.terminate()
+
+                        if wait_for_runtime_executor_shutdown:
+                            self.automations_dispatcher_process.join(1)
+
+                    except Exception as e:
+                        logger.log(f"Error terminating automations dispatcher process: {e}", level=logger.WARNING)
+
         # Cancel all running futures
         concurrent_futures = self.get_runtime_futures()
         
-        for name, future in concurrent_futures.items():
+        for _, future in concurrent_futures.items():
             stop_future(future)
         
         # Shutdown runtime executor if not stopped.            
@@ -873,18 +811,7 @@ class App(BaseApp):
                 self.runtime_executor.stop(wait=wait_for_runtime_executor_shutdown if no_exit else False)
             except Exception as e:
                 logger.log_exception(e)
-        
-        if (
-            no_exit
-            and kill_ducksight_reloader
-            and wait_for_runtime_executor_shutdown
-        ):
-            try:
-                if self.ducksight_reloader_thread.is_alive():
-                    self.ducksight_reloader_thread.join()
-            except Exception as e:
-                logger.log_exception(e)
-                
+
         if close_log_file:
             # Close the logging file
             if SETTINGS['LOG_TO_FILE']:
@@ -996,49 +923,7 @@ class App(BaseApp):
                 ),
                 level=logger.WARNING,
             )
-    
-    def start_background_event_loop(self):
-        """
-        Starts background threads and event loop(s) based on worker config.
-    
-        With workers enabled, only the automations loop is started here — the
-        rest are handled per-worker. Without workers, all managers are started
-        directly, with the event loop conditional on ASYNC_HANDLING.
-        """
-        if self.workers:
-            # Workers handle their own request loops; only start automations here
-            App.start_background_workers(
-                self,
-                start_request_handling_threadpool_manager=False,
-                start_request_handling_eventloop_manager=False,
-                start_component_threadpool_manager=False,
-                start_automations_eventloop_manager=True,
-            )
-            return
-    
-        # No workers — start everything ourselves
-        async_ = SETTINGS['ASYNC_HANDLING']
-        start_bg_eventloop_if_wsgi = getattr(self, "start_bg_eventloop_if_wsgi", True)
-        start_eventloop = async_ or (not async_ and start_bg_eventloop_if_wsgi)
-    
-        App.start_background_workers(
-            self,
-            start_request_handling_threadpool_manager=not async_,
-            start_request_handling_eventloop_manager=start_eventloop,
-            start_component_threadpool_manager=True,
-            start_automations_eventloop_manager=True,
-        )
-    
-        if not async_:
-            if start_bg_eventloop_if_wsgi:
-                logger.log("Background event loop scheduled", level=logger.DEBUG)
-            else:
-                logger.log(
-                    "App argument `start_bg_eventloop_if_wsgi` is set to False. "
-                    "This may prevent protocols like `HTTP/2` or `WebSockets` from working correctly\n",
-                    level=logger.WARNING,
-                )
-    
+            
     def wait_for_main_server(self, start_failure_msg: str) -> bool:
         """
         Waits briefly then checks whether the main server came up.
@@ -1130,10 +1015,15 @@ class App(BaseApp):
             try:
                 logger.log_raw("\n")
                 bridge.run_django_app_commands()
+
             except Exception as e:
                 logger.log(f"Failed to run django commands: {e}\n", level=logger.ERROR)
                 logger.log_exception(e)
+
+                # Stop the application - usally kills the whole process.
                 self.stop()
+
+                # Return failure flag
                 return False
     
         # Wait for Django server to start
@@ -1193,24 +1083,58 @@ class App(BaseApp):
     
         return True
         
-    def run(self, print_ansi_art: bool = True):
+    def setup(self, skip_original_setup: bool = False):
         """
-        Runs the Duck application.
+        Sets up the Duck application environment.
+
+        This method is called before the application starts running. It performs
+        necessary setup tasks such as initializing configurations, preparing
+        resources, and ensuring that the environment is ready for the application
+        to run.
+
+        Args:
+            skip_original_setup: If True, skips the original setup process (from duck.setup). Defaults to False.
         """
         from duck.setup import setup
         
-        if not self.skip_setup:
-            # Setup Duck environment and the entire application.
+        # Setup Duck environment and the entire application.
+        if not skip_original_setup:
             setup()
-            
+
         # Record application metadata and run the server
-        self.record_metadata()
+        self.record_metadata()     
         
-        # Start runtime executor
-        self.runtime_executor.start(max_workers=5)
-        
-        # Run the main application
-        return self._run(print_ansi_art=print_ansi_art)
+    def run(self, print_ansi_art: bool = True, with_supervisor: bool = True):
+        """
+        Runs the Duck application.
+
+        Args:
+            print_ansi_art: Whether to display the Duck ASCII art on startup.
+            with_supervisor: Whether to run the app in supervised mode. Defaults to True.
+        """
+
+        def wrapped_run():
+            """
+            Internal method to run the application with setup and runtime executor.
+            """
+            self.setup(skip_original_setup=self.skip_setup)
+            
+            # Start runtime executor
+            self.runtime_executor.start(max_workers=4)
+            
+            # Run the main application
+            return self._run(print_ansi_art=print_ansi_art)
+
+        if with_supervisor:
+            if in_supervised_mode():
+                # Supervisor already is trying to run the app in new process, just run the app directly.
+                wrapped_run()
+            else:
+                # Run the app in supervised mode
+                run_supervised_app()
+        else:
+            # Run the app directly without supervision
+            wrapped_run()
         
     def _run(self, print_ansi_art: bool = True):
         """
@@ -1223,16 +1147,8 @@ class App(BaseApp):
         Args:
             print_ansi_art: Whether to display the Duck ASCII art on startup.
         """
-        from duck.contrib.sync.smart_async import _TRANSACTION_THREAD_POOL
         from duck.art import display_duck_art
-    
-        # Tune threadpool size relative to configured workers
-        default_workers = _TRANSACTION_THREAD_POOL.max_threads
-        
-        _TRANSACTION_THREAD_POOL.max_threads = (
-            (default_workers * self.workers) if self.workers else default_workers
-        )
-        
+
         # Some values.
         bold_start = "\033[1m"
         bold_end = "\033[0m"
@@ -1260,7 +1176,7 @@ class App(BaseApp):
             logger.log_raw(f'{bold_start}NATIVE ENABLED{bold_end} true')
             
             try:
-                from duck_native import __version__
+                from duck_native import __version__ # type: ignore
                 
                 logger.log_raw(f'{bold_start}NATIVE VERSION{bold_end} {__version__}')
                 logger.log_raw(f'{bold_start}NATIVE CONFIG{bold_end} {native_config}\n')
@@ -1275,8 +1191,7 @@ class App(BaseApp):
             
         # Log warnings and start event loop.
         self.log_startup_warnings()
-        self.start_background_event_loop()
-    
+        
         if SETTINGS['ENABLE_COMPONENT_SYSTEM']:
             self.log_component_system_warnings()
     
@@ -1303,6 +1218,7 @@ class App(BaseApp):
         Internal method called when application has successfully been started.
         """
         from duck import processes
+        from duck.contrib.sync.smart_async import _TRANSACTION_THREAD_POOL
         
         # Record main process data
         logfile = None
@@ -1325,7 +1241,19 @@ class App(BaseApp):
         except json.JSONDecodeError:
             # The file used by duck.processes is corrupted
             pass  # Ignore for now, maybe writting is still in progress
-        
+
+        if SETTINGS["AUTO_RELOAD"] and SETTINGS["DEBUG"]:
+            if in_supervised_mode():
+                logger.log(
+                    "Watching file changes with DuckSight reloader",
+                    level=logger.DEBUG if not SETTINGS["USE_DJANGO"] else logger.SUCCESS,
+                )
+            else:
+                logger.log(
+                    "DuckSight reloader not started, run with supervisor to enable it",
+                    level=logger.WARNING,
+                )
+
         if not self.disable_signal_handler:
             # Bind signals to appropriate signal handlers
             self.register_signals()
@@ -1335,19 +1263,8 @@ class App(BaseApp):
                 f"Use Ctrl-C to quit [APP PID: {self.process_id}]",
                 level=logger.DEBUG,
                 custom_color=logger.Fore.GREEN,
-            ) 
-        
-        if SETTINGS["AUTO_RELOAD"] and SETTINGS["DEBUG"]:
-            # Start duck sight reloader (if not running)
-            self.start_ducksight_reloader()
-            
-            # Log something to the console.
-            logger.log(
-                "Duck Sight Reloader watching file changes",
-                level=logger.DEBUG,
-                custom_color=logger.Fore.GREEN,
             )
-        
+
         # Log a success message
         logger.log(
             "Waiting for incoming requests :-) \n",
@@ -1357,7 +1274,22 @@ class App(BaseApp):
         
         # Run the super method for dispatching on_start event.
         super()._on_app_start()
-        
+
+        if not self.force_worker_processes and self.workers:
+            # Optional ceiling, only set if tasks can exhaust a limited resource such as DB connections.
+            max_threads_ceiling = SETTINGS.get("MAX_TRANSACTION_THREADS")
+
+            # Tune threadpool size relative to configured workers
+            # Scale only when workers are threads sharing one pool.
+            default_workers = _TRANSACTION_THREAD_POOL.max_threads
+
+            # Change the max threads of the transaction thread pool
+            _TRANSACTION_THREAD_POOL.max_threads = (
+                min(max_threads_ceiling, default_workers * self.workers)
+                if max_threads_ceiling is not None
+                else default_workers * self.workers
+            )
+
         if not self.disable_ipc_handler:
             # Handle any incoming IPC messages.
             # This is a blocking operation, it prevents app from exiting.

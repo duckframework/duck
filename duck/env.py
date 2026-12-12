@@ -2,8 +2,9 @@
 Module for getting or setting Duck environment.
 """
 import os
-from pathlib import Path
 import sys
+
+from pathlib import Path
 
 
 def is_testing_environment():

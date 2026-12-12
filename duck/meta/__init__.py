@@ -220,7 +220,7 @@ class Meta:
         if _type:
             return _type(value)
         else:
-            raise MetaError(f"Unsupported type: {_type.strip()}")
+            raise MetaError(f"Unsupported meta value type: {type(value)}")
 
     @classmethod
     def set_metadata(cls, key: str, value: Any):

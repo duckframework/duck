@@ -6,6 +6,7 @@ only modify these if you know what you are doing!
 """
 
 import os
+
 from pathlib import Path
 
 from duck.backend.django.logging import SIMPLE_CONFIG
@@ -164,6 +165,18 @@ MEDIAL_URL = "x-media/"  #!: duck-modified
 
 
 MEDIA_ROOT = DUCK_SETTINGS["MEDIA_ROOT"]  #!: duck-modified
+
+
+# Storage Backends 
+STORAGES = {
+    alias: {
+        "BACKEND": "duck.backend.django.storage.DuckStorage",
+        "OPTIONS": {
+            "backend_key": alias,
+            "base_url": STATIC_URL if alias == "staticfiles" else MEDIAL_URL # This arg is only used if LocalStorage is used.
+        },
+    } for alias in DUCK_SETTINGS["STORAGE_BACKENDS"].keys()
+} #!: duck-modified
 
 
 # Default primary key field type

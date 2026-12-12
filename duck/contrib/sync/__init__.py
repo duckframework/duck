@@ -6,14 +6,11 @@ functions using **asgiref's** `async_to_sync` and custom **Duck's** `sync_to_asy
 to improve performance in high-frequency conversion scenarios.
 """
 
-from typing import Callable, Any
+from typing import Callable
 from functools import lru_cache
 from asyncio import iscoroutine
-from asgiref.sync import (
-    async_to_sync as _async_to_sync,
-    iscoroutinefunction,
-    AsyncToSync,
-)
+from inspect import iscoroutinefunction
+from asgiref.sync import (async_to_sync as _async_to_sync, AsyncToSync)
 
 from duck.contrib.sync.smart_async import (
     sync_to_async,
@@ -27,10 +24,8 @@ __all__ = [
     "iscoroutinefunction",
     "sync_to_async",
     "async_to_sync",
-    "convert_to_async_if_needed",
-    "convert_to_sync_if_needed",
-    "ensure_async",
     "ensure_sync",
+    "ensure_async",
     "transaction_context",
     "disable_transaction_context",
 ]
@@ -47,10 +42,10 @@ def async_to_sync(func: Callable) -> AsyncToSync:
     Returns:
         AsyncToSync: A synchronous version of the input async function.
     """
-    return _async_to_sync(func)
+    return _async_to_sync(func) # type: ignore
 
 
-def convert_to_async_if_needed(func: Callable) -> Callable:
+def ensure_async(func: Callable) -> Callable:
     """
     Automatically converts a function to asynchronous if it's synchronous,
     or returns it unchanged if it's already a coroutine function.
@@ -65,11 +60,13 @@ def convert_to_async_if_needed(func: Callable) -> Callable:
     
     if iscoroutinefunction(func) or isinstance(func, SyncToAsync):
         return func
+    
     func = sync_to_async(func)
+    
     return func
 
 
-def convert_to_sync_if_needed(func: Callable) -> Callable:
+def ensure_sync(func: Callable) -> Callable:
     """
     Automatically converts a coroutine function to synchronous if it's asynchronous,
     or returns it unchanged if it's already a non-coroutine function.
@@ -83,8 +80,3 @@ def convert_to_sync_if_needed(func: Callable) -> Callable:
     if not iscoroutinefunction(func) or isinstance(func, AsyncToSync):
         return func
     return async_to_sync(func)
-
-
-# Helper aliases
-ensure_async = convert_to_async_if_needed
-ensure_sync = convert_to_sync_if_needed

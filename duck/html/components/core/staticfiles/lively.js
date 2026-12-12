@@ -14,6 +14,20 @@
  */
 
 /**
+ * NOTE: Do not use `document.startViewTransition` in the patcher.
+ *
+ * A view transition replaces the live page with a snapshot overlay while it
+ * runs. The pointer ends up over the overlay instead of real elements, so
+ * the cursor flickers (hand -> arrow -> hand) on buttons and links, and
+ * hover/click handling is interrupted. Patches arrive in frequent batches,
+ * so the flicker repeats.
+ *
+ * To reduce layout shift, prevent it instead: reserve sizes (aspect-ratio,
+ * min-width, skeletons), keep controls a fixed size across states, and use
+ * opacity-only animations via animateIn/animateOut.
+ */
+
+/**
  * WebSocket opcodes based on RFC 6455.
  * @readonly
  */
@@ -628,15 +642,18 @@ class DOMPatcher {
       requestAnimationFrame(() => {
         // Apply each update in the batch in order, allowing async if needed
         const updates = this.batchUpdates.slice();
+
         this.batchUpdates.length = 0;
         this.isBatching = false;
 
         (async () => {
           this.patchInProgress = true;
+
           if (this.domObserver) {
             // Skip pending mutations
             this.domObserver.observer.takeRecords();
           }
+
           try {
             for (const updateFn of updates) {
               // Async support for smoother UI
@@ -644,6 +661,7 @@ class DOMPatcher {
               else updateFn();
             }
           }
+          
           finally {
             // Wait for a short delay
             await new Promise(resolve => setTimeout(resolve, 0));

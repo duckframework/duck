@@ -266,14 +266,11 @@ def user_required(
                     request = first_arg
 
                 # Full DB resolution, with caller-supplied kwargs forwarded through
-                user = await async_get_user(request, **get_user_kwargs)
+                user = await async_get_user(request, attach_user_to_request=True, **get_user_kwargs)
                 
                 if not user:
                     return redirect(resolve_redirect_url(request))
-
-                # Assign user on request
-                request.user = user
-
+                
                 if view_obj is not None:
                     return await fn(view_obj, request, **kwargs)
                 return await fn(request, *args, **kwargs)
@@ -294,13 +291,10 @@ def user_required(
                 request = first_arg
 
             # Full DB resolution, with caller-supplied kwargs forwarded through
-            user = get_user(request, **get_user_kwargs)
+            user = get_user(request, attach_user_to_request=True, **get_user_kwargs)
             
             if not user:
                 return redirect(resolve_redirect_url(request))
-
-            # Assign user
-            request.user = user
             
             if view_obj is not None:
                 return fn(view_obj, request, **kwargs)
@@ -312,8 +306,9 @@ def user_required(
         return decorator(view)
     return decorator
 
+
 def condition_required(
-    condition: Callable[..., bool],
+    condition: Callable[..., bool] | CoroutineType[Any, Any, bool],
     view: Optional[Union[Callable, View]] = None,
     *,
     redirect_url: Optional[str] = None,
@@ -445,4 +440,86 @@ def condition_required(
     # Support both @condition_required(cond) and @condition_required(cond, redirect_url=...)
     if view is not None:
         return decorator(view)
+    return decorator
+
+
+def prefetch_user(
+    view: Optional[Union[Callable, View]] = None,
+    **get_user_kwargs,
+):
+    """
+    Tries to fetch USER instance and attaches it to the request object.
+
+    Args:
+        view: The view function or View.run method being decorated.
+            Left as None when the decorator is called with arguments,
+            e.g. `@prefetch_user`.
+
+        **get_user_kwargs: Forwarded to get_user/async_get_user after
+            request, e.g. select_related=[...] or a tenant scope.
+
+    Returns:
+        The decorated view, or a decorator awaiting the view if
+        called with keyword arguments only.
+    """
+
+    def decorator(fn: Callable) -> Callable:
+        """
+        Wraps fn with a full user-model resolution check, matching
+        its calling convention (View.run method vs plain function)
+        and sync/async nature.
+        """
+        if inspect.iscoroutinefunction(fn):
+            @functools.wraps(fn)
+            async def async_wrapper(first_arg, *args, **kwargs):
+                """
+                Resolves the user model via async_get_user before
+                delegating to fn.
+                """
+                # Detect calling convention: View.run method vs plain function
+                if isinstance(first_arg, View):
+                    view_obj = first_arg
+                    request = args[0]
+                else:
+                    view_obj = None
+                    request = first_arg
+
+                # Full DB resolution, with caller-supplied kwargs forwarded through
+                _ = await async_get_user(request, attach_user_to_request=True, **get_user_kwargs)
+                
+                if view_obj is not None:
+                    return await fn(view_obj, request, **kwargs)
+                
+                return await fn(request, *args, **kwargs)
+            
+            return async_wrapper
+
+        @functools.wraps(fn)
+        def sync_wrapper(first_arg, *args, **kwargs):
+            """
+            Resolves the user model via get_user before delegating
+            to fn.
+            """
+            # Detect calling convention: View.run method vs plain function
+            if isinstance(first_arg, View):
+                view_obj = first_arg
+                request = args[0]
+            else:
+                view_obj = None
+                request = first_arg
+
+            # Full DB resolution, with caller-supplied kwargs forwarded through
+            _ = get_user(request, attach_user_to_request=True, **get_user_kwargs)
+            
+            if view_obj is not None:
+                return fn(view_obj, request, **kwargs)
+            
+            return fn(request, *args, **kwargs)
+        
+        return sync_wrapper
+
+    # Support both @prefetch_user and @prefetch_user()
+    if view is not None:
+        return decorator(view)
+    
     return decorator

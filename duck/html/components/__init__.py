@@ -332,7 +332,7 @@ class HtmlComponent:
         # Set some private attributes
         self.__properties = PropertyStore() # Basic properties
         self.__style = StyleStore()  # Properties for CSS styling
-        self.__parent: Optional['HtmlComponent'] = None
+        self.__parent: Optional['InnerComponent'] = None
         self.__root = self
         self.__uid: Optional[str] = None
         self.__is_loading = False
@@ -538,7 +538,7 @@ class HtmlComponent:
         return self.__style
 
     @property
-    def root(self) -> Optional["Component"]:
+    def root(self) -> Optional["HtmlComponent"]:
         """
         Returns the root html component.
         """
@@ -554,7 +554,7 @@ class HtmlComponent:
         self.__root = root
         
     @property
-    def parent(self) -> Optional["Component"]:
+    def parent(self) -> Optional["InnerComponent"]:
         """
         Returns the parent for the html component. This is only resolved if this html component has been added to some html component children.
         """
@@ -1199,11 +1199,13 @@ class HtmlComponent:
             # Not updating the root to a copied one will cause issues like incorrect root leading 
             # to issues like very slow render (because assign_component_uids keep being called many times because root_component.isroot() = False)
             object.__setattr__(root_copy, "_HtmlComponent__root", root_copy) # Assign raw root
-            object.__setattr__(root_copy, "_HtmlComponent__parent", None) # Reset parent just in case it was mistakenly set.
-            
-            if not root_copy.is_frozen():
-                # Do not reset UID on frozen component as to prevent UID regeneration if uid is not set.
-                object.__setattr__(root_copy, "_HtmlComponent__uid", None) # Reset UID to represent new component
+
+        # Reset parent
+        object.__setattr__(root_copy, "_HtmlComponent__parent", None) # Reset parent just in case it was set on original
+        
+        if not root_copy.is_frozen():
+            # Do not reset UID on frozen component as to prevent UID regeneration
+            object.__setattr__(root_copy, "_HtmlComponent__uid", None) # Reset UID to represent new component
             
         if shallow:
             return root_copy
@@ -1586,7 +1588,7 @@ class HtmlComponent:
     
         return css
         
-    def get_props_string(self, props: PropertyStore[str, str], add_to_prev_states: bool = True) -> str:
+    def get_props_string(self, props: PropertyStore, add_to_prev_states: bool = True) -> str:
         """
         Returns an HTML property string from a dictionary of attributes.
     
@@ -1972,9 +1974,10 @@ class NoInnerHtmlComponent(
     def __init__(
         self,
         element: Optional[str] = None,
-        properties: Dict[str, str] = None,
-        props: Dict[str, str] = None,
-        style: Dict[str, str] = None,
+        properties: Optional[Dict[str, str]] = None,
+        props: Optional[Dict[str, str]] = None,
+        style: Optional[Dict[str, str]] = None,
+        event_handlers: Optional[list[Dict[str, Any]]] = None,
         exclude_extensions: Optional[List[Extension]] = None,
         **kwargs,
     ):
@@ -1984,6 +1987,7 @@ class NoInnerHtmlComponent(
             properties=properties,
             props=props,
             style=style,
+            event_handlers=event_handlers,
             **kwargs,
         )
         
@@ -2025,7 +2029,8 @@ class InnerHtmlComponent(
         props: Optional[Dict[str, str]] = None,
         style: Optional[Dict[str, str]] = None,
         inner_html: Optional[Union[str, str, float]] = None,
-        children: Optional[List["HtmlComponent"]] = None,
+        children: Optional[List] = None,
+        event_handlers: Optional[list[Dict[str, Any]]] = None,
         exclude_extensions: Optional[List[Extension]] = None,
         **kwargs,
     ):
@@ -2041,6 +2046,7 @@ class InnerHtmlComponent(
             properties=properties,
             props=props,
             style=style,
+            event_handlers=event_handlers,
             **kwargs,
         )
         
@@ -2055,7 +2061,7 @@ class InnerHtmlComponent(
         return super().__new__(resolve_component_class(cls, exclude_extensions))
         
     @property
-    def children(self) -> ChildrenList[HtmlComponent]:
+    def children(self) -> ChildrenList:
         """
         Returns the component children.
         """

@@ -20,14 +20,16 @@ These environment variables are intended to enhance security by obfuscating sens
 When variables are not set initially, secure values are generated and assigned to them dynamically.
 """
 
-import hashlib
 import os
-import random
+import sys
 import stat
 import string
-import sys
+import random
+import hashlib
 
 from pathlib import Path
+from typing import Callable
+
 from duck.utils.rand_domain import generate_random_domain
 
 
@@ -38,6 +40,7 @@ SECRETS_DIR = Path(os.environ.get("DUCK_SECRETS_DIR", ".duck/secrets"))
 SECRET_FILE_MODE = stat.S_IRUSR | stat.S_IWUSR
 SECRET_DIR_MODE = stat.S_IRWXU
 
+# Flag for windows
 IS_WINDOWS = sys.platform == "win32"
 
 
@@ -149,7 +152,7 @@ def generate_secret() -> str:
     return hashlib.md5(randstr.encode("utf-8")).hexdigest()
 
 
-def get_or_create_secret(name: str, generator: callable = generate_secret) -> str:
+def get_or_create_secret(name: str, generator: Callable = generate_secret) -> str:
     """
     Retrieves a named secret from its persisted file, or creates and stores it.
 

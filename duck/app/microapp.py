@@ -5,6 +5,7 @@ Notes:
 - `Mini applications` run independently on their own individual ports.
 - An example of a mini app is Duck's internal `HttpsRedirectApp` which is used to redirect HTTP traffic to a more secure HTTPS server.
 """
+import re
 import time
 import threading
 
@@ -56,24 +57,47 @@ class MicroApp(BaseApp):
     ):
         """
         Args:
-            name: Unique name to your application.
-            addr: Address the server binds to.
-            port: Port the server binds to.
-            domain: Public-facing domain. Defaults to the bind address.
-            server_url: Public-facing absolute server URL.
-            uses_ipv6: Whether the app should bind using IPv6.
-            enable_https: Whether HTTPS is enabled for this app.
-            no_checks: Whether to skip app checks. Defaults to Fa
-            no_logs: Whether to disable app logging. Defaults to False.
-            workers: Optional number of server workers.
-            force_worker_processes: Determines whether to use worker **processes** instead of the default worker **threads**. 
-                    By default, when `workers` is greater than 1, the server will use worker **threads**.  
-                    Threads avoid cross-process synchronization issues—such as component registry mismatches 
-                    (e.g., issues with Lively components) that occur when state lives in separate processes.  
-                    
-                    Set this flag to `True` only when process isolation is explicitly desired **and** you do not
-                    require shared in-memory synchronization between workers.
-            events: Events to handle e.g. {"on_start": some_callable}. Defaults to None.
+            name:
+                Unique name to your application.
+
+            addr:
+                Address the server binds to.
+
+            port:
+                Port the server binds to.
+
+            domain:
+                Public-facing domain. Defaults to the bind address.
+
+            server_url:
+                Public-facing absolute server URL.
+
+            uses_ipv6:
+                Whether the app should bind using IPv6.
+
+            enable_https:
+                Whether HTTPS is enabled for this app.
+
+            no_checks:
+                Whether to skip app checks. Defaults to False.
+
+            no_logs:
+                Whether to disable app logging. Defaults to False.
+
+            workers:
+                Optional number of server workers.
+
+            force_worker_processes:
+                Determines whether to use worker **processes** instead of the default worker **threads**. 
+                By default, when `workers` is greater than 1, the server will use worker **threads**.  
+                Threads avoid cross-process synchronization issues—such as component registry mismatches 
+                (e.g., issues with Lively components) that occur when state lives in separate processes.  
+                
+                Set this flag to `True` only when process isolation is explicitly desired **and** you do not
+                require shared in-memory synchronization between workers.
+
+            events:
+                Events to handle e.g. {"on_start": some_callable}. Defaults to None.
             
         Raises:
             ApplicationError: If the provided bind address is invalid.
@@ -98,7 +122,7 @@ class MicroApp(BaseApp):
         # Create server with processed data.
         self.server = MicroHTTPServer(
             addr=(self.addr, self.port),
-            microapp=self,
+            application=self,
             domain=self.domain,
             uses_ipv6=self.uses_ipv6,
             enable_ssl=self.enable_https,
@@ -138,17 +162,22 @@ class MicroApp(BaseApp):
         Runs the duck sub-application.
         
         Args:
-            run_forever (bool): Whether to run a while loop to avoid app from exiting.
-                                              Server is always run in background and setting `run_forever=False` will make this method return 
-                                              immediately after starting the background thread.
+            run_forever (bool):
+                Whether to run a while loop to avoid app from exiting.
+                Server is always run in background and setting `run_forever=False` will make this method return 
+                immediately after starting the background thread.
         """
         # Start the server in a new thread - only if not running.
         self.start_server()
-        
-        while run_forever:
-            # Just sleep for 5 seconds
-            time.sleep(5)
-            
+
+        try:
+            while run_forever:
+                # Just sleep for 5 seconds
+                time.sleep(5)
+                
+        except KeyboardInterrupt:
+            self.stop()
+
     def stop(self):
         """
         Stops the current running micro-application.
@@ -233,15 +262,25 @@ class HttpsRedirectMicroApp(MicroApp):
     """
     Micro application class capable of redirecting HTTP traffic to HTTPS.
     """
+
+    EXCLUDED_PATHS: list[re.Pattern] = [re.compile(r"/.well-known/acme-challenge/")]
+    
     def view(self, request: HttpRequest, request_processor: RequestProcessor) -> HttpResponse:
         """
-        Returns an HTTP redirect response.
+        Returns an HTTP redirect response (only for non-excluded paths).
         """
+        for pattern in self.EXCLUDED_PATHS:
+            if pattern.fullmatch(request.path):
+                # This is an acme verification challenge path
+                response = request_processor.get_response(request)
+                response.payload_obj.http_version = "HTTP/1.1" # type: ignore http may be set to HTTP/2
+                return response
+        
         # Create destination URL
         dest_url_obj = URL(self.absolute_uri)
         
         # Edit the destination URL object inplace
-        dest_url_obj.innerjoin(request.fullpath)
+        dest_url_obj.innerjoin(request.fullpath) # type: ignore
         
         # Return response
         return redirect(dest_url_obj.to_str(), permanent=False)

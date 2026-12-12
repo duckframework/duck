@@ -6,6 +6,9 @@ official Duck Framework site, documentation, and contribution page.
 from duck.html.components import InnerComponent
 from duck.html.components.container import Container
 
+from .config import CONTRIBUTE_URL, DOCS_URL, SITE_URL
+from .icons import build_icon
+
 
 class LinksSection(InnerComponent):
     """
@@ -22,7 +25,7 @@ class LinksSection(InnerComponent):
             "Official Site",
             "Explore the Duck Framework homepage — overview, showcase, "
             "and the latest framework news and releases.",
-            "https://duckframework.com",
+            SITE_URL,
             "#F5A623",
             "rgba(245,166,35,0.08)",
         ),
@@ -31,7 +34,7 @@ class LinksSection(InnerComponent):
             "Documentation",
             "Full guides covering routing, components, Lively, "
             "authentication, caching, blueprints, and Django integration.",
-            "https://docs.duckframework.com",
+            DOCS_URL,
             "#60A5FA",
             "rgba(96,165,250,0.08)",
         ),
@@ -40,7 +43,7 @@ class LinksSection(InnerComponent):
             "Contribute & Sponsor",
             "Help shape Duck Framework — open an issue, submit a PR, "
             "or support development directly through sponsorship.",
-            "https://duckframework.com/contribute",
+            CONTRIBUTE_URL,
             "#4ADE80",
             "rgba(74,222,128,0.08)",
         ),
@@ -97,25 +100,17 @@ class LinksSection(InnerComponent):
                 "target": "_blank",
                 "rel": "noopener noreferrer",
             },
-            inner_html=(
-                f'<span class="wc-link-icon">{icon}</span>'
-                f'<span class="wc-link-title">{title}</span>'
-                f'<span class="wc-link-desc">{desc}</span>'
-                f'<span class="wc-link-arrow">Visit {self.arrow_icon()}</span>'
-            ),
-        )
-
-    def arrow_icon(self) -> str:
-        """
-        Returns an inline SVG arrow icon for link cards.
-
-        Returns:
-            SVG string.
-        """
-        return (
-            '<svg width="11" height="11" viewBox="0 0 11 11" fill="none" '
-            'xmlns="http://www.w3.org/2000/svg" style="flex-shrink:0;">'
-            '<path d="M2 9L9 2M9 2H4M9 2V7" stroke="currentColor" '
-            'stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>'
-            '</svg>'
+            children=[
+                Container(element="span", klass="wc-link-icon", text=icon),
+                Container(element="span", klass="wc-link-title", text=title),
+                Container(element="span", klass="wc-link-desc", text=desc),
+                Container(
+                    element="span",
+                    klass="wc-link-arrow",
+                    children=[
+                        Container(element="span", text="Visit"),
+                        build_icon("arrow_up_right"),
+                    ],
+                ),
+            ],
         )
