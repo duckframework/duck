@@ -104,7 +104,7 @@ class HTTPResponseStream:
             self.response.close()
             self.closed = True
 
-    def __enter__(self) -> HTTPResponseStream:
+    def __enter__(self) -> "HTTPResponseStream":
         """
         Enters the context manager.
 
@@ -214,7 +214,7 @@ class AsyncHTTPResponseStream:
             await self.response.aclose()
             self.closed = True
 
-    async def __aenter__(self) -> AsyncHTTPResponseStream:
+    async def __aenter__(self) -> "AsyncHTTPResponseStream":
         """
         Enters the async context manager.
 
