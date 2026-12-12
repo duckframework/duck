@@ -103,7 +103,7 @@ Issues = "https://github.com/duckframework/duck/issues"
 duck = "duck.__main__:cli"
 
 [tool.setuptools.dynamic]
-version = {attr = "duck.__version__"}
+version = {attr = "duck.version.__version__"}
 dependencies = { file = ["requirements.txt"] }
 
 [tool.setuptools.packages.find]
