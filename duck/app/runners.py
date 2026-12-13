@@ -56,7 +56,7 @@ def _start_https_redirect_app(
         setproctitle.setproctitle(process_name or "duck-https-redirect-server")
 
         # Setup Duck environment in the new process.
-        setup()
+        setup(register_routes_failsafe=True)
         
     # Start the microapp
     app.run(run_forever=True) # type: ignore # This is blocking; run_forever=True is blocking.
@@ -150,7 +150,7 @@ def _start_automations_dispatcher(
         setproctitle.setproctitle(process_name or "duck-automations")
 
         # Setup Duck environment in the new process.
-        setup()
+        setup(register_routes_failsafe=True)
 
     # Initialize the automations dispatcher
     dispatcher = SettingsLoaded.AUTOMATION_DISPATCHER()()
