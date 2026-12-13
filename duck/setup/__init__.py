@@ -52,11 +52,14 @@ def validate_asyncio_loop():
         ) from e
     
 
-def setup():
+def setup(register_routes_failsafe: bool = False):
     """
     Setup the Duck application.
 
     Initialize and configure all necessary components to ensure the application is ready for operation.
+
+    Args:
+        register_routes_failsafe (bool): If True, the function will attempt to register routes in a failsafe manner. Default is False.
 
     Notes:
         This configures and registers all routes either simple or ones created
@@ -79,11 +82,19 @@ def setup():
         
         if SETTINGS['DEBUG']:
             logger.log_exception(e)
-            
-    # Register some urlpatterns
-    register_urlpatterns(SettingsLoaded.URLPATTERNS)
-    register_blueprints(SettingsLoaded.BLUEPRINTS)
-    
+
+    if register_routes_failsafe:
+        try:
+            # Register some urlpatterns
+            register_urlpatterns(SettingsLoaded.URLPATTERNS)
+            register_blueprints(SettingsLoaded.BLUEPRINTS)
+        except Exception:
+            pass
+    else:
+        # Register some urlpatterns
+        register_urlpatterns(SettingsLoaded.URLPATTERNS)
+        register_blueprints(SettingsLoaded.BLUEPRINTS)
+        
     if base_dir not in sys.path:
         # Add project directory to path
         sys.path.insert(-1, base_dir)

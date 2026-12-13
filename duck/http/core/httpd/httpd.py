@@ -124,7 +124,7 @@ def start_server_loop_in_worker(
 
     # Manually redo setup for the duplicate app since we skipped setup in the constructor.
     if in_new_process:
-        duplicate.setup(skip_original_setup=False)  # Run setup in new process to ensure proper initialization
+        duplicate.setup(skip_original_setup=False, register_routes_failsafe=True)  # Run setup in new process to ensure proper initialization
     
     if restart_background_workers:
         # Restart background workers

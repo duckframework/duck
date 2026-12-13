@@ -46,9 +46,6 @@ from duck.app.runners import (start_https_redirect_app, start_automations_dispat
 from duck.utils.xsocket import xsocket
 
 
-multiprocessing.set_start_method("forkserver")
-
-
 class App(BaseApp):
     """
     Initializes and configures the **Duck** application.
@@ -1086,7 +1083,7 @@ class App(BaseApp):
     
         return True
         
-    def setup(self, skip_original_setup: bool = False):
+    def setup(self, skip_original_setup: bool = False, register_routes_failsafe: bool = False):
         """
         Sets up the Duck application environment.
 
@@ -1097,12 +1094,13 @@ class App(BaseApp):
 
         Args:
             skip_original_setup: If True, skips the original setup process (from duck.setup). Defaults to False.
+            register_routes_failsafe: If True, registers routes in a failsafe manner. Defaults to False.
         """
         from duck.setup import setup
         
         # Setup Duck environment and the entire application.
         if not skip_original_setup:
-            setup()
+            setup(register_routes_failsafe=register_routes_failsafe)
 
         # Record application metadata and run the server
         self.record_metadata()     
