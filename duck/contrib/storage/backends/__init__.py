@@ -30,7 +30,7 @@ from typing import (
 from pathlib import Path
 
 from duck.settings import SETTINGS
-from duck.http.mimes import guess_file_mimetype
+from duck.http.mimes import guess_file_mimetype, guess_data_mimetype
 from duck.contrib.sync import ensure_async
 from duck.contrib.storage.backends.core.progress import (
     DEFAULT_PROGRESS_STEP,
@@ -394,7 +394,7 @@ class StorageBackend(ABC):
             payload=payload,
             filename=safe_name,
             folder=joinpaths(self.root_folder, folder.strip("/")),
-            content_type=guess_file_mimetype(safe_name)[0] or "application/octet-stream",
+            content_type=guess_file_mimetype(safe_name) or guess_data_mimetype(payload),
             cache_control=self.cache_control,
             metadata=dict(metadata or {}),
         )
