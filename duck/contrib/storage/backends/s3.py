@@ -242,7 +242,7 @@ class S3Storage(StorageBackend):
         """
         encoded_key = urllib.parse.quote(key, safe="/-_.~")
 
-        return f"{self.endpoint_url}/{self.bucket}/{encoded_key}"
+        return URL(f"{self.endpoint_url}/{self.bucket}").innerjoin(f"/{encoded_key}").to_str()
 
     def signed_headers(
         self,
@@ -305,8 +305,7 @@ class S3Storage(StorageBackend):
             "Cache-Control": context.cache_control,
             "Content-Length": str(len(context.payload)),
         }
-
-        print(f"Preparing PUT request for {key} with headers: {headers}")
+        
         # Add the SHA256 and metadata headers
         headers["x-amz-meta-sha256"] = context.sha256
 
@@ -704,7 +703,7 @@ class S3Storage(StorageBackend):
         Returns:
             The public URL served through the CDN.
         """
-        return f"{self.public_base_url}/{key}"
+        return URL(f"{self.public_base_url}").innerjoin(f"/{key}").to_str()
 
     def close(self) -> None:
         """

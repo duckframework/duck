@@ -39,7 +39,7 @@ from duck.contrib.storage.backends.core.progress import (
 )
 
 from duck.utils.asyncio import raise_if_in_async_context
-from duck.utils.path import joinpaths
+from duck.utils.path import joinpaths, normalize_url_path
 from duck.utils.fileio import AsyncFileIOStream, FileIOStream, to_async_fileio_stream
 
 
@@ -241,9 +241,8 @@ def default_key_builder(context: UploadContext) -> str:
     Returns:
         A key such as `"images/3f2a9c1b8d7e6f40/logo.png"`.
     """
-    parts = [context.folder, context.sha256[:16], context.filename]
-    return "/".join(part for part in parts if part)
-
+    return joinpaths(context.folder, context.sha256[:16], context.filename)
+    
 
 def resolve_credentials(
     access_key_id: str | None,
@@ -389,7 +388,7 @@ class StorageBackend(ABC):
             The fully prepared UploadContext.
         """
         # Create safe name
-        safe_name = SAFE_NAME_PATTERN.sub("-", Path(filename).name).strip("-") or "file"
+        safe_name = normalize_url_path(SAFE_NAME_PATTERN.sub("-", Path(filename).name).strip("-") or "file")
 
         # Build context
         context = UploadContext(

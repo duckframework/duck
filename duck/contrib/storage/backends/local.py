@@ -307,4 +307,4 @@ class LocalStorage(StorageBackend):
         Returns:
             The URL for the file.
         """
-        return f"{self.base_url}/{key}"
+        return URL(f"{self.base_url}").innerjoin(f"/{key}").to_str()
