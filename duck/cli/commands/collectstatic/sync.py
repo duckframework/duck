@@ -15,11 +15,14 @@ from duck.utils.fileio import FileIOStream
 from duck.utils.caching import InMemoryCache
 
 
+# Shared cache for FileIOStream
 FILE_CACHE = InMemoryCache(maxkeys=1024)
 
 
 class CollectStaticCommand:
-    # collectstatic command
+    """
+    Collects static files and uploads them to the configured storage backend.
+    """
 
     @classmethod
     def setup(cls) -> None:
@@ -50,18 +53,18 @@ class CollectStaticCommand:
         from duck.settings.loaded import SettingsLoaded
 
         return SettingsLoaded.STATICFILES_BACKEND.getresult()
-    
+
     @classmethod
     def collect_entries(cls) -> List[Tuple[str, str]]:
         """
-        Lists every static file as a pair of source path and storage key.
+        Lists every static file as a pair of storage key and source path.
 
         Global static directories map to the root of the storage. Blueprint
         files are placed under the blueprint name. When two files share a key,
         the later one wins.
 
         Returns:
-            A list of (source_path, key) tuples.
+            A list of (key, source_path) tuples.
         """
         from duck.settings import SETTINGS
 
@@ -82,40 +85,75 @@ class CollectStaticCommand:
         return list(entries.items())
 
     @classmethod
-    def upload(cls, storage: StorageBackend, entries: List[Tuple[str, str]]) -> List[Tuple[str, str]]:
+    def upload_file(cls, storage: StorageBackend, key: str, source: str) -> bool:
         """
-        Uploads each static file to the storage backend.
+        Uploads a single static file unless the storage already has it.
+
+        Args:
+            storage: Backend that receives the file.
+            key: Storage key of the file.
+            source: Path of the file on disk.
+
+        Returns:
+            True if the file was uploaded, False if it was unchanged.
+        """
+        mtime = pathlib.Path(source).stat().st_mtime
+
+        with FileIOStream(source, mode="rb", open_now=True, cache_backend=FILE_CACHE) as handle:
+            payload = handle.read()
+
+            # Skip the upload when the file is unchanged
+            if storage.is_unchanged(key, UploadContext(filename=key, payload=payload, source_mtime=mtime)):
+                return False
+
+            # Rewind because reading the payload consumed the stream
+            handle.seek(0)
+
+            # Upload the file to the storage backend
+            stored = storage.save_as(handle, key, source_mtime=mtime)
+
+        return not stored.is_unchanged
+
+    @classmethod
+    def upload(
+        cls,
+        storage: StorageBackend,
+        entries: List[Tuple[str, str]],
+    ) -> Tuple[List[Tuple[str, str]], List[Tuple[str, Exception]]]:
+        """
+        Uploads all static files to the storage backend.
+
+        A failed upload does not stop the others, it is reported in the result.
 
         Args:
             storage: Backend that receives the files.
-            entries: (source_path, key) pairs from `collect_entries`.
-        
+            entries: (key, source_path) pairs from `collect_entries`.
+
         Returns:
-            List of (key, source_path) pairs that were uploaded.
+            A tuple of the uploaded (key, source_path) pairs and the
+            (key, error) pairs that failed.
         """
         total = len(entries)
         uploaded: List[Tuple[str, str]] = []
-        
+        failed: List[Tuple[str, Exception]] = []
+
         for index, (key, source) in enumerate(entries, start=1):
-            
-            with FileIOStream(source, mode="rb", open_now=True, cache_backend=FILE_CACHE) as handle:
-                # Check if the file is unchanged to skip upload
-                mtime = pathlib.Path(source).stat().st_mtime
+            try:
+                was_uploaded = cls.upload_file(storage, key, source)
 
-                if storage.is_unchanged(key, UploadContext(filename=key, payload=handle.read(), source_mtime=mtime)):
-                    console.log_raw(f"[{index}/{total}] {key} (unchanged)", level=console.DEBUG, custom_color=console.Fore.YELLOW)
-                    continue
+            except Exception as e:
+                failed.append((key, e))
+                continue
 
-                # Upload the file to the storage backend
-                storage.save_as(handle, key, source_mtime=mtime)
+            # Log progress as each file completes
+            if was_uploaded:
+                uploaded.append((key, source))
+                console.log_raw(f"[{index}/{total}] {key} [done]", level=console.DEBUG)
 
-            # Add the upload to the list of uploaded files
-            uploaded.append((key, source))
+            else:
+                console.log_raw(f"[{index}/{total}] {key} (unchanged)", level=console.DEBUG, custom_color=console.Fore.YELLOW)
 
-            # Log the upload progress
-            console.log_raw(f"[{index}/{total}] {key} [done]", level=console.DEBUG)
-
-        return uploaded
+        return uploaded, failed
 
     @classmethod
     def collectstatic(cls, skip_confirmation: bool = False) -> None:
@@ -131,6 +169,7 @@ class CollectStaticCommand:
             console.log_raw("\nNo staticfiles found!", level=console.WARNING)
             return
 
+        # Build the storage backend and show a confirmation prompt
         storage = cls.get_storage()
         destination = type(storage).__name__
 
@@ -148,45 +187,63 @@ class CollectStaticCommand:
             if not choice.lower().startswith("y"):
                 console.log_raw("\nCancelled, bye!", level=console.WARNING)
                 return
-        
+
         # Create a blank line before the upload progress
         console.log_raw("")
 
         # Upload the static files to the storage backend
-        uploaded = cls.upload(storage, entries)
+        uploaded, failed = cls.upload(storage, entries)
 
         console.log_raw(
             f"\nSuccessfully copied {len(uploaded)} staticfile(s) to {destination}",
             level=console.SUCCESS,
         )
 
+        # Report every file that could not be uploaded
+        if failed:
+            console.log_raw(f"\nFailed to copy {len(failed)} staticfile(s):", level=console.ERROR)
+
+            for key, error in failed:
+                console.log_raw(f"  {key}: {error}", level=console.ERROR)
+
     @classmethod
-    def recursive_getfiles(cls, directory: str) -> Generator[str, None, None]: # type: ignore
+    def recursive_getfiles(cls, directory: str) -> List[str]:
         """
-        Yields every file path within a directory and its subdirectories.
+        Lists every file path within a directory and its subdirectories.
 
         Args:
             directory: Directory to search.
 
-        Yields:
-            Path of each file found.
+        Returns:
+            Path of each file found, empty if the directory does not exist.
         """
-        directory: pathlib.Path = pathlib.Path(directory)
+        if not pathlib.Path(directory).is_dir():
+            return []
 
-        if directory.is_dir():
-            for dir_entry in os.scandir(directory):
-                if dir_entry.is_file():
-                    yield dir_entry.path
-                else:
-                    yield from cls.recursive_getfiles(dir_entry.path)
+        files: List[str] = []
+        subdirs: List[str] = []
+
+        with os.scandir(directory) as scanner:
+            # Scan the directory
+            for dir_entry in scanner:
+                if dir_entry.is_dir():
+                    subdirs.append(dir_entry.path)
+
+                elif dir_entry.is_file():
+                    files.append(dir_entry.path)
+
+        for subdir in subdirs:
+            files.extend(cls.recursive_getfiles(subdir))
+
+        return files
 
     @classmethod
     def find_blueprint_static_dirs(cls, prepare_django_now: bool = False) -> Generator[Tuple[str, Blueprint], None, None]:
         """
         Finds static directories from all blueprints that enable them.
 
-        Returns:
-            Generator of (static_directory, blueprint) pairs.
+        Yields:
+            (static_directory, blueprint) pairs.
         """
         from duck.backend.django.setup import prepare_django, DjangoSetupWarning
         from duck.settings import SETTINGS

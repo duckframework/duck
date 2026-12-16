@@ -124,7 +124,10 @@ class AsyncCollectStaticCommand:
             handle.seek(0)
 
             # Upload the file to the storage backend
-            await storage.async_save_as(handle, key, source_mtime=mtime)
+            stored = await storage.async_save_as(handle, key, source_mtime=mtime)
+
+            if stored.is_unchanged:
+                return False
 
         return True
 

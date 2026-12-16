@@ -306,6 +306,7 @@ class S3Storage(StorageBackend):
             "Content-Length": str(len(context.payload)),
         }
 
+        print(f"Preparing PUT request for {key} with headers: {headers}")
         # Add the SHA256 and metadata headers
         headers["x-amz-meta-sha256"] = context.sha256
 

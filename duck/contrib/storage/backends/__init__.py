@@ -95,12 +95,14 @@ class StoredFile:
         url: Public URL the file can be served from.
         size: Size of the stored file in bytes.
         content_type: MIME type of the stored file.
+        is_unchanged: Whether the stored file was changed on actual storage backend.
     """
 
     key: str
     url: str
     size: int
     content_type: str
+    is_unchanged: bool
 
 
 
@@ -501,12 +503,13 @@ class StorageBackend(ABC):
             filename=context.filename,
         )
 
-    def build_result(self, context: UploadContext) -> StoredFile:
+    def build_result(self, context: UploadContext, is_unchanged: bool = False) -> StoredFile:
         """
         Builds the metadata returned to the caller.
 
         Args:
             context: Final upload state.
+            is_unchanged: Whether the stored file was changed on actual storage backend.
 
         Returns:
             A StoredFile describing the saved file.
@@ -516,6 +519,7 @@ class StorageBackend(ABC):
             url=self.url_for(context.key),
             size=len(context.payload),
             content_type=context.content_type,
+            is_unchanged=is_unchanged,
         )
 
     def save(
@@ -549,15 +553,21 @@ class StorageBackend(ABC):
         # Start reporter
         reporter.start()
 
+        # Initialize flag whether file was changed on storage backend
+        is_changed = False
+
         # Put data only if changed
         if not self.is_unchanged(context.key, context):
             self.put(context.key, context, reporter)
+
+            # Update flag to indicate that the file was changed on storage backend
+            is_changed = True
 
         # Finish reporter
         reporter.finish()
 
         # Build result
-        stored = self.build_result(context)
+        stored = self.build_result(context, is_unchanged=not is_changed)
 
         for callback in self.callbacks:
             callback(stored)
@@ -592,15 +602,21 @@ class StorageBackend(ABC):
         # Start reporter
         await reporter.async_start()
 
+        # Initialize flag whether file was changed on storage backend
+        is_changed = False
+
         # Put data
         if not await self.async_is_unchanged(context.key, context):
             await self.async_put(context.key, context, reporter)
+
+            # Update flag to indicate that the file was changed on storage backend
+            is_changed = True
 
         # Finish reporter
         await reporter.async_finish()
 
         # Build result
-        stored = self.build_result(context)
+        stored = self.build_result(context, is_unchanged=not is_changed)
 
         # Notify saved
         await self.async_notify_saved(stored)
@@ -662,15 +678,21 @@ class StorageBackend(ABC):
         # Start reporter
         reporter.start()
 
+        # Initialize flag whether file was changed on storage backend
+        is_changed = False
+
         # Put data
         if not self.is_unchanged(context.key, context):
             self.put(context.key, context, reporter)
+
+            # Update flag to indicate that the file was changed on storage backend
+            is_changed = True
 
         # Finish reporter
         reporter.finish()
 
         # Build result
-        stored = self.build_result(context)
+        stored = self.build_result(context, is_unchanged=not is_changed)
 
         for callback in self.callbacks:
             callback(stored)
@@ -714,16 +736,22 @@ class StorageBackend(ABC):
 
         # Start reporter
         await reporter.async_start()
-
+        
+        # Initialize flag whether file was changed on storage backend
+        is_changed = False
+        
         # Put data
         if not await self.async_is_unchanged(context.key, context):
             await self.async_put(context.key, context, reporter)
+
+            # Update flag to indicate that the file was changed on storage backend
+            is_changed = True
 
         # Finish reporter
         await reporter.async_finish()
 
         # Build result
-        stored = self.build_result(context)
+        stored = self.build_result(context, is_unchanged=not is_changed)
 
         # Notify saved
         await self.async_notify_saved(stored)
