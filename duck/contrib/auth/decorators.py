@@ -7,7 +7,7 @@ import inspect
 from typing import Callable, Optional, Union, Any
 
 from duck.contrib.sync import ensure_async, ensure_sync
-from duck.contrib.auth.helpers import get_user_id, async_get_user_id, get_user, async_get_user
+from duck.contrib.auth.helpers import get_user_id, async_get_user_id, get_user, async_get_user, _user_is_authenticated
 from duck.shortcuts import redirect, resolve
 from duck.views import View
 
@@ -41,17 +41,6 @@ def set_default_login_url_resolver(login_url_resolver: Callable) -> None:
     global DEFAULT_LOGIN_URL, DEFAULT_LOGIN_URL_RESOLVER
     DEFAULT_LOGIN_URL_RESOLVER = login_url_resolver
     DEFAULT_LOGIN_URL = None
-
-
-def _is_authenticated(user: Any) -> bool:
-    """
-    Returns True if user is truthy and its `is_authenticated` flag
-    (attribute or method) is truthy. Missing flag counts as authenticated.
-    """
-    if not user:
-        return False
-    flag = getattr(user, "is_authenticated", True)
-    return bool(flag() if callable(flag) else flag)
 
 
 def _split_args(first_arg, args: tuple):
@@ -181,7 +170,8 @@ def login_required(
 
     # Support both @login_required and @login_required(login_url=...)
     if view is not None:
-        return decorator(view)
+        return decorator(view) # type: ignore
+    
     return decorator
 
 
@@ -213,12 +203,12 @@ def user_required(
 
     def sync_guard(request):
         user = get_user(request, attach_user_to_request=True, **get_user_kwargs)
-        if not _is_authenticated(user):
+        if not _user_is_authenticated(user):
             return redirect(sync_url(request))
 
     async def async_guard(request):
         user = await async_get_user(request, attach_user_to_request=True, **get_user_kwargs)
-        if not _is_authenticated(user):
+        if not _user_is_authenticated(user):
             return redirect(await async_url(request))
 
     def decorator(fn: Callable) -> Callable:
@@ -226,7 +216,7 @@ def user_required(
 
     # Support both @user_required and @user_required(login_url=...)
     if view is not None:
-        return decorator(view)
+        return decorator(view) # type: ignore
     return decorator
 
 
@@ -280,7 +270,8 @@ def condition_required(
 
     # Support both @condition_required(cond) and @condition_required(cond, redirect_url=...)
     if view is not None:
-        return decorator(view)
+        return decorator(view) # type: ignore
+    
     return decorator
 
 
@@ -308,5 +299,6 @@ def prefetch_user(
 
     # Support both @prefetch_user and @prefetch_user(...)
     if view is not None:
-        return decorator(view)
+        return decorator(view) # type: ignore
+    
     return decorator

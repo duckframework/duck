@@ -61,6 +61,55 @@ DEFAULT_AUTH_BACKEND = "session"
 SUPPORTED_BACKENDS = ("session", "jwt")
 
 
+def _user_is_authenticated(user: Any) -> bool:
+    """
+    Returns True if user is truthy and its `is_authenticated` flag
+    (attribute or method) is truthy. Missing flag counts as authenticated.
+    """
+    if not user:
+        return False
+    
+    flag = getattr(user, "is_authenticated", True)
+
+    # If the flag is callable (like Django's property), call it to get the value.
+    return bool(flag() if callable(flag) else flag)
+
+
+def _resolve_user(
+    request: HttpRequest,
+    backend: str,
+    attach_user_to_request: bool,
+    refetch: bool,
+) -> Any | None:
+    """
+    Shared resolver for `get_user_from_session` and `get_user_from_jwt`.
+    Returns None for missing, malformed, inactive or unauthenticated users.
+    """
+    cached = getattr(request, "user", None)
+    if not refetch and _user_is_authenticated(cached):
+        return cached
+
+    user_id = get_user_id(request, backend=backend)
+    if user_id is None:
+        return None
+
+    User = get_user_model()
+
+    # Fetch user from DB, tolerating malformed stored ids
+    try:
+        user = User.objects.get(pk=user_id)
+    except (User.DoesNotExist, ValueError, TypeError):
+        return None
+
+    if not getattr(user, "is_active", True) or not _user_is_authenticated(user):
+        return None
+
+    if attach_user_to_request:
+        request.user = user
+
+    return user
+
+
 def get_user_id(request, backend: str | None = None):
     """
     Returns the user ID from a supported backend.
@@ -223,7 +272,7 @@ def authenticate(
         raise AuthenticationError("Authentication failed: invalid credentials.") from exc
 
     # Reject inactive accounts before touching the password
-    if not user.is_active:
+    if not getattr(user, "is_active", True):
         raise AuthenticationError("Authentication failed: account is inactive.")
 
     if not django_check_password(password, user.password):
@@ -319,6 +368,9 @@ def login(
             f"Unknown auth backend: {resolved!r}. "
             f"Supported backends are: {', '.join(sorted(SUPPORTED_BACKENDS))}."
         )
+
+    # Attach the fresh user, or clear any stale one so it is refetched
+    request.user = user
     
     if resolved == "session":
         # Write identity into the session store.
@@ -340,7 +392,7 @@ def logout(request: HttpRequest, backend: str | None = None) -> None:
     For the session backend the entire session is flushed. For the JWT
     backend the JWT store is cleared. JWT is stateless, so token
     invalidation on the client side (discarding the token) is still
-    the caller's responsibility.
+    the caller's responsibility. `request.user` is also cleared.
 
     Args:
         request: The Duck request object.
@@ -360,10 +412,12 @@ def logout(request: HttpRequest, backend: str | None = None) -> None:
     if resolved == "session":
         # Flush the entire session, not just the auth keys
         request.SESSION.clear()
+        request.user = None
         return
 
     if resolved == "jwt":
         request.JWT.clear()
+        request.user = None
         return
 
     raise ValueError(
@@ -382,7 +436,8 @@ def get_user(
     Resolve the currently authenticated user.
 
     The user identity is read from the selected authentication backend and
-    resolved against the configured Django User model.
+    resolved against the configured Django User model. Inactive or
+    unauthenticated users resolve to `None`.
 
     Args:
         request: The Duck request object.
@@ -444,29 +499,7 @@ def get_user_from_session(
         print(f"Logged in as {user}")
     ``
     """
-    if request.user and not refetch:
-        return request.user
-    
-    user_id = get_user_id(request, backend="session")
-    
-    if user_id is None:
-        return None
-
-    # Look up the stored primary key against the User model
-    User = get_user_model()
-
-    # Fetch user from DB
-    try:
-        user = User.objects.get(pk=user_id)
-
-        if attach_user_to_request:
-            request.user = user
-
-    except User.DoesNotExist:
-        return None
-    
-    # Return the user instance
-    return user
+    return _resolve_user(request, "session", attach_user_to_request, refetch)
 
 
 def get_user_from_jwt(
@@ -497,30 +530,19 @@ def get_user_from_jwt(
         print(f"JWT user: {user}")
     ``
     """
-    if request.user and not refetch:
-        return request.user
+    return _resolve_user(request, "jwt", attach_user_to_request, refetch)
 
-    # Get User ID
-    user_id = get_user_id(request, backend="jwt")
-    
-    if user_id is None:
-        return None
 
-    # Resolve the stored primary key
-    User = get_user_model()
+def is_authenticated(request: HttpRequest, backend: str | None = None) -> bool:
+    """
+    Returns True if the request has a valid, active, authenticated user.
+    Resolves the user (a DB read unless already attached to the request).
 
-    # Fetch user from DB
-    try:
-        user = User.objects.get(pk=user_id)
-
-        if attach_user_to_request:
-            request.user = user
-
-    except User.DoesNotExist:
-        return None
-    
-    # Return the user instance
-    return user
+    Args:
+        request: The Duck request object.
+        backend: Authentication backend to use. Defaults to `DEFAULT_AUTH_BACKEND`.
+    """
+    return _user_is_authenticated(get_user(request, backend=backend))
 
 
 # Async API
@@ -735,3 +757,10 @@ async def async_get_user_from_jwt(
         The User instance if a valid JWT entry exists, otherwise `None`.
     """
     return await ensure_async(get_user_from_jwt)(request, attach_user_to_request=attach_user_to_request, refetch=refetch)
+
+
+async def async_is_authenticated(request: HttpRequest, backend: str | None = None) -> bool:
+    """
+    Async version of `is_authenticated`.
+    """
+    return await ensure_async(is_authenticated)(request, backend)
