@@ -35,13 +35,112 @@ def set_default_login_url_resolver(login_url_resolver: Callable) -> None:
     decorated view provides neither login_url nor login_url_resolver.
 
     Args:
-        login_url_resolver: A callable receiving the request and
-            returning the redirect URL as a string.
+        login_url_resolver: A callable (sync or async) receiving the request
+            and returning the redirect URL as a string.
     """
     global DEFAULT_LOGIN_URL, DEFAULT_LOGIN_URL_RESOLVER
-    
     DEFAULT_LOGIN_URL_RESOLVER = login_url_resolver
     DEFAULT_LOGIN_URL = None
+
+
+def _is_authenticated(user: Any) -> bool:
+    """
+    Returns True if user is truthy and its `is_authenticated` flag
+    (attribute or method) is truthy. Missing flag counts as authenticated.
+    """
+    if not user:
+        return False
+    flag = getattr(user, "is_authenticated", True)
+    return bool(flag() if callable(flag) else flag)
+
+
+def _split_args(first_arg, args: tuple):
+    """
+    Detects calling convention: View.run method vs plain function.
+
+    Returns:
+        (view_obj, request, remaining_args)
+    """
+    if isinstance(first_arg, View):
+        return first_arg, args[0], args[1:]
+    return None, first_arg, args
+
+
+def _prepare_redirect(name: str, url_name: str, url: Optional[str], resolver: Optional[Callable]):
+    """
+    Validates url/resolver args, applies module-level defaults, and returns
+    (sync_redirect_url, async_redirect_url) callables taking the request.
+    """
+    if url and resolver:
+        raise ValueError(f"Decorator `{name}` accepts only one of {url_name} or {url_name}_resolver")
+
+    # Fall back to module-level defaults when neither was provided
+    if not url and not resolver:
+        url = DEFAULT_LOGIN_URL
+        resolver = DEFAULT_LOGIN_URL_RESOLVER
+
+    if not url and not resolver:
+        raise ValueError(
+            f"Decorator `{name}` requires {url_name} or {url_name}_resolver, "
+            "or a default set via set_default_login_url/set_default_login_url_resolver"
+        )
+
+    def static_url() -> str:
+        try:
+            return resolve(url) or url
+        except Exception:
+            return url
+
+    def sync_url(request) -> str:
+        """
+        Determines the redirect target for a failing request.
+        """
+        return ensure_sync(resolver)(request) if resolver else static_url()
+
+    async def async_url(request) -> str:
+        """
+        Determines the redirect target for a failing request (async).
+        """
+        return await ensure_async(resolver)(request) if resolver else static_url()
+
+    return sync_url, async_url
+
+
+def _build_wrapper(fn: Callable, sync_guard: Callable, async_guard: Callable) -> Callable:
+    """
+    Wraps fn with a guard, matching its calling convention (View.run
+    method vs plain function) and sync/async nature.
+
+    A guard returns a response to short-circuit, or None to continue.
+    """
+    if inspect.iscoroutinefunction(fn):
+        @functools.wraps(fn)
+        async def async_wrapper(first_arg, *args, **kwargs):
+            view_obj, request, args = _split_args(first_arg, args)
+
+            response = await async_guard(request)
+            if response is not None:
+                return response
+
+            if view_obj is not None:
+                return await fn(view_obj, request, *args, **kwargs)
+            return await fn(request, *args, **kwargs)
+
+        return async_wrapper
+
+    @functools.wraps(fn)
+    def sync_wrapper(first_arg, *args, **kwargs):
+        view_obj, request, args = _split_args(first_arg, args)
+
+        response = sync_guard(request)
+        if response is not None:
+            return response
+
+        if view_obj is not None:
+            return fn(view_obj, request, *args, **kwargs)
+        return fn(request, *args, **kwargs)
+
+    return sync_wrapper
 
 
 def login_required(
@@ -53,128 +152,36 @@ def login_required(
     """
     Restricts a view or View.run method to authenticated users only.
 
-    Wraps a Duck view so unauthenticated requests are redirected
-    instead of reaching the handler. Works on plain view functions
-    and on View.run methods alike, and supports both sync and async
-    handlers.
-
-    If neither login_url nor login_url_resolver is given, the values
-    set via set_default_login_url/set_default_login_url_resolver are
-    used instead. Exactly one source, explicit or default, must
-    resolve for the decorator to know where to redirect.
+    Only checks that a user_id is present in the session/JWT (no DB read).
+    Supports sync and async handlers, and sync/async login_url_resolver.
 
     Args:
         view: The view function or View.run method being decorated.
-            Left as None when the decorator is called with arguments,
-            e.g. `@login_required(login_url="/login")`.
-
-        login_url: A fixed route name or path to redirect to. Passed
-            through resolve() first, falling back to the raw value
-            if resolution fails (e.g. it's already a raw path).
-
-        login_url_resolver: A callable receiving the request and
-            returning the redirect URL as a string. Use this when the
-            destination depends on request state, e.g. a next param.
-
-    Returns:
-        The decorated view, or a decorator awaiting the view if
-        called with keyword arguments only.
+        login_url: A fixed route name or path to redirect to.
+        login_url_resolver: A callable (sync or async) receiving the request
+            and returning the redirect URL as a string.
 
     Raises:
         ValueError: If both login_url and login_url_resolver are
             given, or if neither is given and no default is set.
     """
-    if login_url and login_url_resolver:
-        raise ValueError("Decorator `login_required` accepts only one of login_url or login_url_resolver")
+    sync_url, async_url = _prepare_redirect("login_required", "login_url", login_url, login_url_resolver)
 
-    # Fall back to module-level defaults when neither was provided
-    if not login_url and not login_url_resolver:
-        login_url = DEFAULT_LOGIN_URL
-        login_url_resolver = DEFAULT_LOGIN_URL_RESOLVER
+    def sync_guard(request):
+        # Lightweight check, only reads session/JWT, not the DB
+        if not get_user_id(request):
+            return redirect(sync_url(request))
 
-    if not login_url and not login_url_resolver:
-        raise ValueError(
-            "Decorator `login_required` requires login_url or login_url_resolver, "
-            "or a default set via set_default_login_url/set_default_login_url_resolver"
-        )
-
-    def resolve_redirect_url(request) -> str:
-        """
-        Determines the redirect target for an unauthenticated request.
-        """
-        if login_url_resolver:
-            return login_url_resolver(request)
-        try:
-            return resolve(login_url)
-        except Exception:
-            return login_url
+    async def async_guard(request):
+        if not await async_get_user_id(request):
+            return redirect(await async_url(request))
 
     def decorator(fn: Callable) -> Callable:
-        """
-        Wraps fn with an authentication check, matching its calling
-        convention (View.run method vs plain function) and sync/async
-        nature.
-        """
-        if inspect.iscoroutinefunction(fn):
-            @functools.wraps(fn)
-            async def async_wrapper(first_arg, *args, **kwargs):
-                """
-                Checks auth via async_get_user_id before delegating to fn.
-                """
-                # Detect calling convention: View.run method vs plain function
-                if isinstance(first_arg, View):
-                    view_obj = first_arg
-                    request = args[0]
-                else:
-                    view_obj = None
-                    request = first_arg
-
-                # Lightweight check, only reads session/JWT, not the DB
-                user_id = await async_get_user_id(request)
-                
-                if not user_id:
-                    return redirect(resolve_redirect_url(request))
-
-                if view_obj is not None:
-                    return await fn(view_obj, request, **kwargs)
-                
-                return await fn(request, *args, **kwargs)
-            
-            # Return sync wrapper
-            return async_wrapper
-
-        @functools.wraps(fn)
-        def sync_wrapper(first_arg, *args, **kwargs):
-            """
-            Checks auth via get_user_id before delegating to fn.
-            """
-            # Detect calling convention: View.run method vs plain function
-            if isinstance(first_arg, View):
-                view_obj = first_arg
-                request = args[0]
-            else:
-                view_obj = None
-                request = first_arg
-
-            # Lightweight check, only reads session/JWT, not the DB
-            user_id = get_user_id(request)
-            
-            if not user_id:
-                return redirect(resolve_redirect_url(request))
-
-            if view_obj is not None:
-                return fn(view_obj, request, **kwargs)
-            
-            return fn(request, *args, **kwargs)
-        
-        # Return sync wrapper
-        return sync_wrapper
+        return _build_wrapper(fn, sync_guard, async_guard)
 
     # Support both @login_required and @login_required(login_url=...)
     if view is not None:
         return decorator(view)
-    
-    # Return final decorator
     return decorator
 
 
@@ -187,119 +194,35 @@ def user_required(
 ):
     """
     Restricts a view or View.run method to authenticated users only,
-    resolving the full user model and attaching it to the request.
-
-    Unlike login_required, which only checks that a user_id is
-    present in the session/JWT, this decorator resolves the actual
-    user model (a DB read) and sets `request.user` before calling the
-    handler. Use this when the view body needs user fields, not just
-    the fact that someone is logged in.
+    resolving the full user model (a DB read), checking `is_authenticated`,
+    and attaching it to `request.user` before calling the handler.
 
     Args:
         view: The view function or View.run method being decorated.
-            Left as None when the decorator is called with arguments,
-            e.g. `@user_required(login_url="/login")`.
-
-        login_url: A fixed route name or path to redirect to. Passed
-            through resolve() first, falling back to the raw value
-            if resolution fails (e.g. it's already a raw path).
-
-        login_url_resolver: A callable receiving the request and
-            returning the redirect URL as a string. Use this when the
-            destination depends on request state, e.g. a next param.
-
+        login_url: A fixed route name or path to redirect to.
+        login_url_resolver: A callable (sync or async) receiving the request
+            and returning the redirect URL as a string.
         **get_user_kwargs: Forwarded to get_user/async_get_user after
             request, e.g. select_related=[...] or a tenant scope.
-
-    Returns:
-        The decorated view, or a decorator awaiting the view if
-        called with keyword arguments only.
 
     Raises:
         ValueError: If both login_url and login_url_resolver are
             given, or if neither is given and no default is set.
     """
-    if login_url and login_url_resolver:
-        raise ValueError("Decorator `user_required` accepts only one of login_url or login_url_resolver")
+    sync_url, async_url = _prepare_redirect("user_required", "login_url", login_url, login_url_resolver)
 
-    # Fall back to module-level defaults when neither was provided
-    if not login_url and not login_url_resolver:
-        login_url = DEFAULT_LOGIN_URL
-        login_url_resolver = DEFAULT_LOGIN_URL_RESOLVER
+    def sync_guard(request):
+        user = get_user(request, attach_user_to_request=True, **get_user_kwargs)
+        if not _is_authenticated(user):
+            return redirect(sync_url(request))
 
-    if not login_url and not login_url_resolver:
-        raise ValueError(
-            "Decorator `user_required` requires login_url or login_url_resolver, "
-            "or a default set via set_default_login_url/set_default_login_url_resolver"
-        )
-
-    def resolve_redirect_url(request) -> str:
-        """
-        Determines the redirect target for an unauthenticated request.
-        """
-        if login_url_resolver:
-            return login_url_resolver(request)
-        try:
-            return resolve(login_url)
-        except Exception:
-            return login_url
+    async def async_guard(request):
+        user = await async_get_user(request, attach_user_to_request=True, **get_user_kwargs)
+        if not _is_authenticated(user):
+            return redirect(await async_url(request))
 
     def decorator(fn: Callable) -> Callable:
-        """
-        Wraps fn with a full user-model resolution check, matching
-        its calling convention (View.run method vs plain function)
-        and sync/async nature.
-        """
-        if inspect.iscoroutinefunction(fn):
-            @functools.wraps(fn)
-            async def async_wrapper(first_arg, *args, **kwargs):
-                """
-                Resolves the user model via async_get_user before
-                delegating to fn.
-                """
-                # Detect calling convention: View.run method vs plain function
-                if isinstance(first_arg, View):
-                    view_obj = first_arg
-                    request = args[0]
-                else:
-                    view_obj = None
-                    request = first_arg
-
-                # Full DB resolution, with caller-supplied kwargs forwarded through
-                user = await async_get_user(request, attach_user_to_request=True, **get_user_kwargs)
-                
-                if not user:
-                    return redirect(resolve_redirect_url(request))
-                
-                if view_obj is not None:
-                    return await fn(view_obj, request, **kwargs)
-                return await fn(request, *args, **kwargs)
-            return async_wrapper
-
-        @functools.wraps(fn)
-        def sync_wrapper(first_arg, *args, **kwargs):
-            """
-            Resolves the user model via get_user before delegating
-            to fn.
-            """
-            # Detect calling convention: View.run method vs plain function
-            if isinstance(first_arg, View):
-                view_obj = first_arg
-                request = args[0]
-            else:
-                view_obj = None
-                request = first_arg
-
-            # Full DB resolution, with caller-supplied kwargs forwarded through
-            user = get_user(request, attach_user_to_request=True, **get_user_kwargs)
-            
-            if not user:
-                return redirect(resolve_redirect_url(request))
-            
-            if view_obj is not None:
-                return fn(view_obj, request, **kwargs)
-            return fn(request, *args, **kwargs)
-        return sync_wrapper
+        return _build_wrapper(fn, sync_guard, async_guard)
 
     # Support both @user_required and @user_required(login_url=...)
     if view is not None:
@@ -320,122 +243,40 @@ def condition_required(
     Restricts a view or View.run method to requests matching a
     condition evaluated against the request object.
 
-    Generalizes login_required/user_required into an arbitrary
-    predicate, e.g. request.user.is_staff or request.headers.get(...).
-    Use a plain function for sync views and a coroutine function for
-    async views, matching the handler's own nature.
-
     Args:
-        condition: Callable receiving request (plus any
+        condition: Callable (sync or async) receiving request (plus any
             condition_args/condition_kwargs) and returning a bool.
-            This can be either a synchronous or asynchronous condition.
-
         view: The view function or View.run method being decorated.
-            Left as None when the decorator is called with arguments,
-            e.g. `@condition_required(is_staff, redirect_url="/login")`.
-
         redirect_url: A fixed route name or path to redirect to when
-            the condition fails. Passed through resolve() first,
-            falling back to the raw value if resolution fails (e.g.
-            it's already a raw path).
-
-        redirect_url_resolver: A callable receiving the request and
-            returning the redirect URL as a string. Use this when the
-            destination depends on request state, e.g. a next param.
-
-        condition_args: Positional args forwarded to condition after
-            request.
-
-        condition_kwargs: Keyword args forwarded to condition after
-            request.
-
-    Returns:
-        The decorated view, or a decorator awaiting the view if
-        called with keyword arguments only.
+            the condition fails.
+        redirect_url_resolver: A callable (sync or async) receiving the
+            request and returning the redirect URL as a string.
+        condition_args: Positional args forwarded to condition after request.
+        condition_kwargs: Keyword args forwarded to condition after request.
 
     Raises:
         ValueError: If both redirect_url and redirect_url_resolver
-            are given, or if neither is given and no default is set.
+            are given, if neither is given and no default is set,
+            or if condition is not callable.
     """
-    if redirect_url and redirect_url_resolver:
-        raise ValueError("Decorator `condition_required` accepts only one of redirect_url or redirect_url_resolver")
-
-    # Fall back to module-level defaults when neither was provided
-    if not redirect_url and not redirect_url_resolver:
-        redirect_url = DEFAULT_LOGIN_URL
-        redirect_url_resolver = DEFAULT_LOGIN_URL_RESOLVER
-
-    if not redirect_url and not redirect_url_resolver:
-        raise ValueError(
-            "Decorator `condition_required` requires redirect_url or redirect_url_resolver, "
-            "or a default set via set_default_login_url/set_default_login_url_resolver"
-        )
-
     if not callable(condition):
         raise ValueError("Decorator `condition_required` requires a `condition` callable as its first argument e.g. @condition_required(condition)")
-    
+
+    sync_url, async_url = _prepare_redirect("condition_required", "redirect_url", redirect_url, redirect_url_resolver)
+
     condition_args = condition_args or ()
     condition_kwargs = condition_kwargs or {}
 
-    def resolve_redirect_url(request) -> str:
-        """
-        Determines the redirect target for a failing condition.
-        """
-        if redirect_url_resolver:
-            return redirect_url_resolver(request)
-        try:
-            return resolve(redirect_url)
-        except Exception:
-            return redirect_url
+    def sync_guard(request):
+        if not ensure_sync(condition)(request, *condition_args, **condition_kwargs):
+            return redirect(sync_url(request))
+
+    async def async_guard(request):
+        if not await ensure_async(condition)(request, *condition_args, **condition_kwargs):
+            return redirect(await async_url(request))
 
     def decorator(fn: Callable) -> Callable:
-        """
-        Wraps fn with a condition check, matching its calling
-        convention (View.run method vs plain function) and sync/async
-        nature.
-        """
-        if inspect.iscoroutinefunction(fn):
-            @functools.wraps(fn)
-            async def async_wrapper(first_arg, *args, **kwargs):
-                """
-                Awaits condition before delegating to fn.
-                """
-                # Detect calling convention: View.run method vs plain function
-                if isinstance(first_arg, View):
-                    view_obj = first_arg
-                    request = args[0]
-                else:
-                    view_obj = None
-                    request = first_arg
-
-                if not await ensure_async(condition)(request, *condition_args, **condition_kwargs):
-                    return redirect(resolve_redirect_url(request))
-
-                if view_obj is not None:
-                    return await fn(view_obj, request, **kwargs)
-                return await fn(request, *args, **kwargs)
-            return async_wrapper
-
-        @functools.wraps(fn)
-        def sync_wrapper(first_arg, *args, **kwargs):
-            """
-            Calls condition before delegating to fn.
-            """
-            # Detect calling convention: View.run method vs plain function
-            if isinstance(first_arg, View):
-                view_obj = first_arg
-                request = args[0]
-            else:
-                view_obj = None
-                request = first_arg
-
-            if not ensure_sync(condition)(request, *condition_args, **condition_kwargs):
-                return redirect(resolve_redirect_url(request))
-
-            if view_obj is not None:
-                return fn(view_obj, request, **kwargs)
-            return fn(request, *args, **kwargs)
-        return sync_wrapper
+        return _build_wrapper(fn, sync_guard, async_guard)
 
     # Support both @condition_required(cond) and @condition_required(cond, redirect_url=...)
     if view is not None:
@@ -449,77 +290,23 @@ def prefetch_user(
 ):
     """
     Tries to fetch USER instance and attaches it to the request object.
+    Never redirects; the handler runs regardless of authentication.
 
     Args:
         view: The view function or View.run method being decorated.
-            Left as None when the decorator is called with arguments,
-            e.g. `@prefetch_user`.
-
         **get_user_kwargs: Forwarded to get_user/async_get_user after
             request, e.g. select_related=[...] or a tenant scope.
-
-    Returns:
-        The decorated view, or a decorator awaiting the view if
-        called with keyword arguments only.
     """
+    def sync_guard(request):
+        get_user(request, attach_user_to_request=True, **get_user_kwargs)
+
+    async def async_guard(request):
+        await async_get_user(request, attach_user_to_request=True, **get_user_kwargs)
 
     def decorator(fn: Callable) -> Callable:
-        """
-        Wraps fn with a full user-model resolution check, matching
-        its calling convention (View.run method vs plain function)
-        and sync/async nature.
-        """
-        if inspect.iscoroutinefunction(fn):
-            @functools.wraps(fn)
-            async def async_wrapper(first_arg, *args, **kwargs):
-                """
-                Resolves the user model via async_get_user before
-                delegating to fn.
-                """
-                # Detect calling convention: View.run method vs plain function
-                if isinstance(first_arg, View):
-                    view_obj = first_arg
-                    request = args[0]
-                else:
-                    view_obj = None
-                    request = first_arg
+        return _build_wrapper(fn, sync_guard, async_guard)
 
-                # Full DB resolution, with caller-supplied kwargs forwarded through
-                _ = await async_get_user(request, attach_user_to_request=True, **get_user_kwargs)
-                
-                if view_obj is not None:
-                    return await fn(view_obj, request, **kwargs)
-                
-                return await fn(request, *args, **kwargs)
-            
-            return async_wrapper
-
-        @functools.wraps(fn)
-        def sync_wrapper(first_arg, *args, **kwargs):
-            """
-            Resolves the user model via get_user before delegating
-            to fn.
-            """
-            # Detect calling convention: View.run method vs plain function
-            if isinstance(first_arg, View):
-                view_obj = first_arg
-                request = args[0]
-            else:
-                view_obj = None
-                request = first_arg
-
-            # Full DB resolution, with caller-supplied kwargs forwarded through
-            _ = get_user(request, attach_user_to_request=True, **get_user_kwargs)
-            
-            if view_obj is not None:
-                return fn(view_obj, request, **kwargs)
-            
-            return fn(request, *args, **kwargs)
-        
-        return sync_wrapper
-
-    # Support both @prefetch_user and @prefetch_user()
+    # Support both @prefetch_user and @prefetch_user(...)
     if view is not None:
         return decorator(view)
-    
     return decorator
