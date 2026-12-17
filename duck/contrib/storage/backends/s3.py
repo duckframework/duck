@@ -96,13 +96,19 @@ def sign_s3_request(
     now = now or datetime.now(timezone.utc)
     amz_date = now.strftime("%Y%m%dT%H%M%SZ")
     date_stamp = now.strftime("%Y%m%d")
-    url_obj = URL(url)
+    url_obj = urllib.parse.urlsplit(url)
 
     # Build signed dict
     signed = {name.lower(): str(value).strip() for name, value in headers.items()}
 
     # Add data to signed
-    signed["host"] = url_obj.netloc
+    host = url_obj.netloc
+
+    # Default ports are not sent in the Host header, so they must not be signed
+    if host.endswith(":443" if url_obj.scheme == "https" else ":80"):
+        host = host.rsplit(":", 1)[0]
+
+    signed["host"] = host
     signed["x-amz-date"] = amz_date
     signed["x-amz-content-sha256"] = payload_hash
 
@@ -204,7 +210,8 @@ class S3Storage(StorageBackend):
 
         Args:
             bucket: Name of the bucket.
-            public_base_url: CDN or public domain serving the bucket, such as `"https://cdn.example.com"`.
+            public_base_url: CDN or public URL serving the bucket, such as `"https://cdn.example.com"`.
+                May include the `root_folder` (e.g. `"https://cdn.example.com/media"`) without duplicating it.
             endpoint_url: S3 API endpoint. Defaults to the regional AWS endpoint.
             region_name: Region name used for signing.
             access_key_id: Access key ID. Defaults to `AWS_ACCESS_KEY_ID`.
@@ -213,7 +220,7 @@ class S3Storage(StorageBackend):
             **kwargs: Extra arguments passed to StorageBackend.
         """
         super().__init__(**kwargs)
-
+        
         # Retrieve secret keys
         self.access_key_id, self.secret_access_key = resolve_credentials(
             access_key_id,
@@ -242,7 +249,7 @@ class S3Storage(StorageBackend):
         """
         encoded_key = urllib.parse.quote(key, safe="/-_.~")
 
-        return URL(f"{self.endpoint_url}/{self.bucket}").innerjoin(f"/{encoded_key}").to_str()
+        return f"{self.endpoint_url}/{self.bucket}/{encoded_key.lstrip('/')}"
 
     def signed_headers(
         self,
@@ -652,13 +659,6 @@ class S3Storage(StorageBackend):
         # Raise exception on error.
         response.raise_for_status()
 
-        # Trust mtime only when present and clearly newer
-        if context.source_mtime is not None:
-            stored = parse_last_modified(response.headers.get("Last-Modified"))
-            
-            if stored is not None and stored == context.source_mtime:
-                return True
-
         # Compare the stored sha256 metadata with the upload
         return response.headers.get("x-amz-meta-sha256") == context.sha256
 
@@ -683,13 +683,6 @@ class S3Storage(StorageBackend):
         # Raise exception on error.
         response.raise_for_status()
 
-        # Trust mtime only when present and clearly newer
-        if context.source_mtime is not None:
-            stored = parse_last_modified(response.headers.get("Last-Modified"))
-
-            if stored is not None and stored == context.source_mtime:
-                return True
-            
         # Compare the stored sha256 metadata with the upload
         return response.headers.get("x-amz-meta-sha256") == context.sha256
 
@@ -703,7 +696,7 @@ class S3Storage(StorageBackend):
         Returns:
             The public URL served through the CDN.
         """
-        return URL(f"{self.public_base_url}").innerjoin(f"/{key}").to_str()
+        return URL(f"{self.public_base_url}").innerjoin(f"/{self.public_key(key, self.public_base_url)}").to_str()
 
     def close(self) -> None:
         """

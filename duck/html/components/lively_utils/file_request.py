@@ -8,7 +8,6 @@ from dataclasses import dataclass
 from typing import Dict, List, Optional, Callable
 
 from duck.shortcuts import jsonify, resolve
-from duck.settings.loaded import SettingsLoaded
 from duck.http.response import JsonResponse
 from duck.http.fileuploads import BaseFileUpload, FileUploadError, FileTypeNotAllowedError
 from duck.html.components.core.websocket import LivelyWebSocketView

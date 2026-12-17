@@ -245,7 +245,7 @@ class LocalStorage(StorageBackend):
 
     def is_unchanged(self, key: str, context: UploadContext) -> bool:
         """
-        Compares mtime when clearly newer, then size, then the content hash.
+        Compares a matching mtime and size, then size, then the content hash.
 
         Args:
             key: Backend-relative path.
@@ -257,11 +257,11 @@ class LocalStorage(StorageBackend):
         if not self.exists(key):
             return False
 
-        # Trust mtime only when available and clearly newer
+        # Trust mtime only when it matches and the size agrees
         if context.source_mtime is not None:
             stored = self.modified_time(key)
 
-            if stored is not None and stored == context.source_mtime:
+            if stored == context.source_mtime and self.size(key) == len(context.payload):
                 return True
 
         if self.size(key) != len(context.payload):
@@ -284,11 +284,11 @@ class LocalStorage(StorageBackend):
         if not await self.async_exists(key):
             return False
 
-        # Trust mtime only when available and clearly newer
+        # Trust mtime only when it matches and the size agrees
         if context.source_mtime is not None:
             stored = await self.async_modified_time(key)
 
-            if stored is not None and stored == context.source_mtime:
+            if stored == context.source_mtime and await self.async_size(key) == len(context.payload):
                 return True
 
         if await self.async_size(key) != len(context.payload):
@@ -307,4 +307,4 @@ class LocalStorage(StorageBackend):
         Returns:
             The URL for the file.
         """
-        return URL(f"{self.base_url}").innerjoin(f"/{key}").to_str()
+        return URL(f"{self.base_url}").innerjoin(f"/{self.public_key(key, self.base_url)}").to_str()

@@ -32,15 +32,15 @@ STORAGE_BACKENDS = {
     "staticfiles": {
         "backend": "duck.contrib.storage.backends.local.LocalStorage",
         "options": {
-            "root": str(SETTINGS["STATIC_ROOT"]),
-            "base_url": str(SETTINGS.get("STATIC_URL", "/static")),
+            "root": str(STATIC_ROOT),
+            "base_url": str(STATIC_URL),
         },
     },
     "mediafiles": {
         "backend": "duck.contrib.storage.backends.local.LocalStorage",
         "options": {
-            "root": str(SETTINGS["MEDIA_ROOT"]),
-            "base_url": str(SETTINGS.get("MEDIA_URL", "/media")),
+            "root": str(MEDIA_ROOT),
+            "base_url": str(MEDIA_URL),
         },
     },
 }
@@ -59,12 +59,23 @@ Change the `backend` path and the options. Nothing else in your code changes.
 
 ```python
 STORAGE_BACKENDS = {
+    "staticfiles": {
+        "backend": "duck.contrib.storage.backends.cloudflare.CloudflareR2Storage",
+        "options": {
+            "bucket": "my-bucket",
+            "account_id": "your-cloudflare-account-id",
+            "public_base_url": "https://cdn.example.com/static" # or your STATIC_URL,
+            "access_key_id": "my-access-key-id",
+            "secret_access_key": "my-secret-access-key",
+            "root_folder": "static",
+        },
+    },
     "mediafiles": {
         "backend": "duck.contrib.storage.backends.cloudflare.CloudflareR2Storage",
         "options": {
             "bucket": "my-bucket",
             "account_id": "your-cloudflare-account-id",
-            "public_base_url": "https://cdn.example.com",
+            "public_base_url": "https://cdn.example.com/media" # or your MEDIA_URL,
             "access_key_id": "my-access-key-id",
             "secret_access_key": "my-secret-access-key",
             "root_folder": "media",
@@ -86,15 +97,42 @@ Duck provides `DuckStorage`, a Django storage class that delegates to any alias 
 If your Django settings are already defined and synced, nothing else is needed. Otherwise, add this to the Django `settings.py`:
 
 ```python
-# Storage Backends
+# Static files (CSS, JavaScript, Images)
+
+DUCK_STATIC_URL = DUCK_SETTINGS["STATIC_URL"] + "/" if not DUCK_SETTINGS["STATIC_URL"].endswith("/") else DUCK_SETTINGS["STATIC_URL"]  #!: duck-modified
+
+
+# Auto-configure correct URL
+STATIC_URL = "x-static/" if not URL(DUCK_STATIC_URL).scheme else DUCK_STATIC_URL #!: duck-modified
+
+
+# Set the static root
+STATIC_ROOT = DUCK_SETTINGS["STATIC_ROOT"]  #!: duck-modified
+
+
+# Media files (Other files)
+DUCK_MEDIA_URL = DUCK_SETTINGS["MEDIA_URL"] + "/" if not DUCK_SETTINGS["MEDIA_URL"].endswith("/") else DUCK_SETTINGS["MEDIA_URL"]  #!: duck-modified
+
+
+# Auto-configure correct URL
+MEDIAL_URL = "x-media/" if not URL(DUCK_MEDIA_URL).scheme else DUCK_MEDIA_URL #!: duck-modified
+
+
+# Set the media root
+MEDIA_ROOT = DUCK_SETTINGS["MEDIA_ROOT"]  #!: duck-modified
+
+
+# Storage Backends 
 STORAGES = {
     alias: {
         "BACKEND": "duck.backend.django.storage.DuckStorage",
         "OPTIONS": {
             "backend_key": alias,
+            "base_url": STATIC_URL if alias == "staticfiles" else MEDIAL_URL # This arg is only used if LocalStorage is used.
         },
     } for alias in DUCK_SETTINGS["STORAGE_BACKENDS"].keys()
-}
+} #!: duck-modified
+
 ```
 
 `backend_key` is the alias from `STORAGE_BACKENDS`. Standard Django code such as `FileField` and `default_storage` then uses the Duck backend behind it.

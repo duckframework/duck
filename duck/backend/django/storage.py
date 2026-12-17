@@ -150,7 +150,7 @@ class DuckStorage(Storage):
         """
         if not name:
             raise ValueError("The file has no name")
-
+        
         return self.backend.url_for(name)
 
     def get_modified_time(self, name: str) -> datetime | None:

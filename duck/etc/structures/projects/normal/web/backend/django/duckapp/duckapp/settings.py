@@ -11,6 +11,7 @@ from pathlib import Path
 
 from duck.backend.django.logging import SIMPLE_CONFIG
 from duck.settings import SETTINGS as DUCK_SETTINGS
+from duck.utils.urlcrack import URL
 
 
 # Build paths inside the project like this: BASE_DIR / 'subdir'.
@@ -154,16 +155,26 @@ USE_TZ = True
 # Static files (CSS, JavaScript, Images)
 # https://docs.djangoproject.com/en/5.0/howto/static-files/
 
-STATIC_URL = "x-static/"  #!: duck-modified
+DUCK_STATIC_URL = DUCK_SETTINGS["STATIC_URL"] + "/" if not DUCK_SETTINGS["STATIC_URL"].endswith("/") else DUCK_SETTINGS["STATIC_URL"]  #!: duck-modified
 
 
+# Auto-configure correct URL
+STATIC_URL = "x-static/" if not URL(DUCK_STATIC_URL).scheme else DUCK_STATIC_URL #!: duck-modified
+
+
+# Set the static root
 STATIC_ROOT = DUCK_SETTINGS["STATIC_ROOT"]  #!: duck-modified
 
 
 # Media files (Other files)
-MEDIAL_URL = "x-media/"  #!: duck-modified
+DUCK_MEDIA_URL = DUCK_SETTINGS["MEDIA_URL"] + "/" if not DUCK_SETTINGS["MEDIA_URL"].endswith("/") else DUCK_SETTINGS["MEDIA_URL"]  #!: duck-modified
 
 
+# Auto-configure correct URL
+MEDIAL_URL = "x-media/" if not URL(DUCK_MEDIA_URL).scheme else DUCK_MEDIA_URL #!: duck-modified
+
+
+# Set the media root
 MEDIA_ROOT = DUCK_SETTINGS["MEDIA_ROOT"]  #!: duck-modified
 
 

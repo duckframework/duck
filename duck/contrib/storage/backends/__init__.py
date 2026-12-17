@@ -324,6 +324,47 @@ class StorageBackend(ABC):
         self.progress_step = progress_step
         self.root_folder = root_folder.strip("/")
 
+    def safe_path(self, *parts: str) -> str:
+        """
+        Joins path parts and rejects any `..` segment so keys cannot escape the root.
+
+        Args:
+            *parts: Path parts to join.
+
+        Returns:
+            The joined path.
+
+        Raises:
+            ValueError: If the path contains a `..` segment.
+        """
+        path = joinpaths(*parts)
+
+        if ".." in path.replace("\\", "/").split("/"):
+            raise ValueError(f"Invalid storage path: {path!r}")
+
+        return path
+
+    def public_key(self, key: str, base_url: str) -> str:
+        """
+        Strips the root folder from a key when the base URL already ends with it.
+
+        Keys always start with `root_folder`, so a base URL such as
+        `"https://cdn.example.com/media"` would otherwise produce `/media/media/...`.
+
+        Args:
+            key: Backend-relative path, including the root folder.
+            base_url: Public base URL the key is appended to.
+
+        Returns:
+            The key to append to `base_url`.
+        """
+        root = self.root_folder
+
+        if root and key.startswith(f"{root}/") and base_url.rstrip("/").endswith(f"/{root}"):
+            return key[len(root) + 1:]
+
+        return key
+
     def processor(self, func: Processor) -> Processor:
         """
         Registers a processor. Usable as a decorator.
@@ -394,7 +435,7 @@ class StorageBackend(ABC):
         context = UploadContext(
             payload=payload,
             filename=safe_name,
-            folder=joinpaths(self.root_folder, folder.strip("/")),
+            folder=self.safe_path(self.root_folder, folder.strip("/")),
             content_type=guess_file_mimetype(safe_name) or guess_data_mimetype(payload),
             cache_control=self.cache_control,
             metadata=dict(metadata or {}),
@@ -665,7 +706,7 @@ class StorageBackend(ABC):
         
         # Run the pipeline, then keep the caller's key
         context = self.build_context(data, Path(filename).name, folder, metadata)
-        context.key = joinpaths(context.folder, filename)
+        context.key = self.safe_path(context.folder, filename)
 
         # Explicit mtime overrides the detected one
         if source_mtime is not None:
@@ -724,7 +765,7 @@ class StorageBackend(ABC):
         """
         # Run the pipeline, then keep the caller's key
         context = await self.async_build_context(data, Path(filename).name, folder, metadata)
-        context.key = joinpaths(context.folder, filename)
+        context.key = self.safe_path(context.folder, filename)
 
         # Explicit mtime overrides the detected one
         if source_mtime is not None:
