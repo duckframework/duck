@@ -7,23 +7,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ---
 
-## [2.5.1] - December 18, 2026
-
-### Added
-
-- Nothing.
-
-### Changed
-
-- Nothing.
-
-### Fixed
-
-- Fixed bug in django storage setup which made changes on django side propagate to duck storage object thus resulting in duck static urls involve `/x-static` instead of `/static`.
-
----
-
-
 ## [2.5.0] - December 18, 2026
 
 ### Added
@@ -97,6 +80,7 @@ Component JS, CSS, and HTML minification is now enabled by default only in produ
 
 ## Fixed 
 
+- Fixed bug in django storage setup which made changes on django side propagate to duck storage object thus resulting in duck static urls involve `/x-static` instead of `/static`.
 - Fixed infinite `session expired` states upon components/page auto recovery.
 - Fixed issues scrolling to element for Lively navigation of URLs with hashes.
 - `FileIOStream.read()` / `AsyncFileIOStream.read()` now honor the requested `size`. Reads larger than `chunk_size` are collected chunk by chunk until `size` bytes or EOF. Previously they returned at most one chunk, and that short result was cached under the full-size key.
