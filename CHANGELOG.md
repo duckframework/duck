@@ -23,6 +23,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Changed
 
+- Improved functions `static` and `media` within `duck.shortcuts` module to use storage backends for resolving URLs.
 - Improved Duck's Welcome page with a more modern and user-friendly design, including better navigation and clearer information about the framework.
 - Moved the starting of background task managers to new module `duck.app.background` and removed `App.start_background_workers` as it is refactored to `duck.app.background.start_task_managers`.
 - `AutomationsDispatcher` nolonger accept `appliaction` argument, it's redundant and won't be able to be resolved nicely if automations are run in a new process.
@@ -35,6 +36,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- Improved and fixed auth bugs (better and secure authentication).
 - Fixed security bug in lively naviagation which reused `request.user` object thus letting external updates (like update in admin dashboard) propagate on hard refresh rather than immediately.
 - Fixed `FileInput` component bugs.
 - Fixed bug in `duck.contrib.sync.smart_async` which created unused event loops.

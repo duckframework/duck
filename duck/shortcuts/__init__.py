@@ -113,27 +113,29 @@ def static(resource_path: str, absolute: bool = True) -> str:
     Raises:
         TypeError: If resource_path is not a valid URL path.
     """
+    from duck.settings.loaded import SettingsLoaded
+
     if not is_good_url_path(resource_path):
         raise TypeError(f"Please provide valid URL path in form '/some/path' not {resource_path}")
     
     # Build some URL's
     resource_path = sanitize_path_segment(resource_path)
-    static_url = URL(SETTINGS["STATIC_URL"])
-    
-    if static_url.scheme:
-        # This is most likely an external CDN
-        return static_url.join(resource_path).to_str()
-        
-    # Serve directly from server
-    try:
-        root_url = "/" if not absolute else Meta.get_absolute_server_url()
-    
-    except Exception:
-        root_url = "/"
-    
-    # Join and return final URL
-    static_url_str = URL.urljoin(root_url, "/" + static_url.to_str())
-    return URL.urljoin(static_url_str, resource_path)
+
+    # Return the static URL from the staticfiles backend
+    url_obj = URL(SettingsLoaded.STATICFILES_BACKEND.url_for(resource_path))
+
+    if absolute:
+        if not url_obj.scheme:
+            # Build absolute URL
+            root_url = Meta.get_absolute_server_url()
+
+            # Return the absolute URL
+            return URL(root_url).innerjoin(url_obj.to_str()).to_str() 
+
+        return url_obj.to_str()
+
+    else:
+        return url_obj.path        
 
 
 @lru_cache(maxsize=1024)
@@ -144,7 +146,6 @@ def media(resource_path: str, absolute: bool = True) -> str:
     Args:
         resource_path: A URL path or external URL pointing to the resource.
         absolute: Whether to return an absolute URL. Defaults to True.
-            Falls back to relative if the absolute server URL cannot be resolved.
 
     Returns:
         The resolved media URL string.
@@ -152,6 +153,8 @@ def media(resource_path: str, absolute: bool = True) -> str:
     Raises:
         TypeError: If resource_path is not a valid URL path.
     """
+    from duck.settings.loaded import SettingsLoaded
+    
     if not is_good_url_path(resource_path):
         raise TypeError(
             f"Please provide valid URL path in form '/some/path' not {resource_path}"
@@ -159,22 +162,22 @@ def media(resource_path: str, absolute: bool = True) -> str:
     
     # Build some resources
     resource_path = sanitize_path_segment(resource_path)
-    media_url = URL(SETTINGS["MEDIA_URL"])
-    
-    if media_url.scheme:
-        # This is most likely an external media source
-        return media_url.join(resource_path).to_str()
-        
-    # Serve directly from server
-    try:
-        root_url = "/" if not absolute else Meta.get_absolute_server_url()
-    
-    except Exception:
-        root_url = "/"
-    
-    # Join and return final URL
-    media_url_str = URL.urljoin(root_url, "/" + media_url.to_str())
-    return URL.urljoin(media_url_str, resource_path)
+
+    # Return the media URL from the mediafiles backend
+    url_obj = URL(SettingsLoaded.MEDIAFILES_BACKEND.url_for(resource_path))
+
+    if absolute:
+        if not url_obj.scheme:
+            # Build absolute URL
+            root_url = Meta.get_absolute_server_url()
+
+            # Return the absolute URL
+            return URL(root_url).innerjoin(url_obj.to_str()).to_str() 
+
+        return url_obj.to_str()
+
+    else:
+        return url_obj.path        
 
 
 def static_filepath(relative_filepath: str, blueprint: Optional[Blueprint] = None, target_static_dir: Optional[str] = None) -> str:
