@@ -98,7 +98,7 @@ def csrf_token(request) -> str:
 
 
 @lru_cache(maxsize=1024)
-def static(resource_path: str, absolute: bool = True) -> str:
+def static(resource_path: str, absolute: bool = True, failsafe: bool = True) -> str:
     """
     Returns the static URL for the provided resource path.
 
@@ -106,6 +106,7 @@ def static(resource_path: str, absolute: bool = True) -> str:
         resource_path: A URL path or external URL pointing to the resource.
         absolute: Whether to return an absolute URL. Defaults to True.
             Falls back to relative if the absolute server URL cannot be resolved.
+        failsafe: Whether to return a relative URL if building absolute URL fails. Usually due to trying to get server url.
 
     Returns:
         The resolved static URL string.
@@ -127,7 +128,13 @@ def static(resource_path: str, absolute: bool = True) -> str:
     if absolute:
         if not url_obj.scheme:
             # Build absolute URL
-            root_url = Meta.get_absolute_server_url()
+            try:
+                root_url = Meta.get_absolute_server_url()
+                
+            except Exception:
+                if failsafe:
+                    return url_obj.to_str()
+                raise
 
             # Return the absolute URL
             return URL(root_url).innerjoin(url_obj.to_str()).to_str() 
@@ -139,13 +146,14 @@ def static(resource_path: str, absolute: bool = True) -> str:
 
 
 @lru_cache(maxsize=1024)
-def media(resource_path: str, absolute: bool = True) -> str:
+def media(resource_path: str, absolute: bool = True, failsafe: bool = True) -> str:
     """
     Returns the media URL for the provided resource path.
 
     Args:
         resource_path: A URL path or external URL pointing to the resource.
         absolute: Whether to return an absolute URL. Defaults to True.
+        failsafe: Whether to return a relative URL if building absolute URL fails. Usually due to trying to get server url.
 
     Returns:
         The resolved media URL string.
@@ -169,8 +177,14 @@ def media(resource_path: str, absolute: bool = True) -> str:
     if absolute:
         if not url_obj.scheme:
             # Build absolute URL
-            root_url = Meta.get_absolute_server_url()
+            try:
+                root_url = Meta.get_absolute_server_url()
 
+            except Exception:
+                if failsafe:
+                    return url_obj.to_str()
+                raise
+            
             # Return the absolute URL
             return URL(root_url).innerjoin(url_obj.to_str()).to_str() 
 
