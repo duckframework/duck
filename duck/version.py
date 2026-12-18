@@ -6,7 +6,7 @@ import sys
 
 
 # Package version
-version_info = (2, 5, 1)
+version_info = (2, 5, 0)
 version = ".".join(map(str, version_info))
 
 # Server identification string
