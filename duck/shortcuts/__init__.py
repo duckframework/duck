@@ -123,7 +123,7 @@ def static(resource_path: str, absolute: bool = True) -> str:
 
     # Return the static URL from the staticfiles backend
     url_obj = URL(SettingsLoaded.STATICFILES_BACKEND.url_for(resource_path))
-
+    
     if absolute:
         if not url_obj.scheme:
             # Build absolute URL

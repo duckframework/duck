@@ -7,6 +7,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ---
 
+## [2.5.1] - December 19, 2026
+
+### Added
+
+- Nothing.
+
+### Changed
+
+- Nothing.
+
+### Fixed
+
+- Fixed bug in django storage setup which made changes on django side propagate to duck storage object thus resulting in duck static urls involve `/x-static` instead of `/static`.
+
+---
+
+
 ## [2.5.0] - December 18, 2026
 
 ### Added

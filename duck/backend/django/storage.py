@@ -4,6 +4,8 @@ Django storage backend that wraps a Duck storage backend.
 
 from __future__ import annotations
 
+import copy
+
 from datetime import datetime, timezone
 
 from django.conf import settings
@@ -40,7 +42,7 @@ class DuckStorage(Storage):
             base_url: Base URL for the backend.
             file_overwrite: Reuse the requested name instead of adding a random suffix.
         """
-        self.backend: StorageBackend = get_storage_backend(backend_key) # type: ignore
+        self.backend: StorageBackend = copy.copy(get_storage_backend(backend_key)) # type: ignore
         self.file_overwrite = file_overwrite
         self.backend_key = backend_key
 
