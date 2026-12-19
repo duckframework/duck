@@ -9,8 +9,8 @@ import setproctitle
 from duck.art import duck_art_small
 from duck.version import server_version
 from duck.logging import console
+from duck.contrib.sync import ensure_async
 
-from duck.cli.commands.collectstatic import CollectStaticCommand, AsyncCollectStaticCommand
 from duck.cli.commands.makeproject import MakeProjectCommand
 from duck.cli.commands.makeblueprint import MakeBlueprintCommand
 from duck.cli.commands.django import DjangoCommand
@@ -78,6 +78,8 @@ def collectstatic(skip_confirmation, no_async):
     """
     Collect static files from Blueprints' directories.
     """
+    from duck.contrib.storage.backends import StorageBackend, UploadContext
+    
     if no_async:
         CollectStaticCommand.main(skip_confirmation)
     else:
